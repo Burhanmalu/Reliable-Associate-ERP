@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getVerifiedSession } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { AppShell } from "@/components/AppShell";
+import { DEFAULT_LOGO_URL, resolveLogoUrl } from "@/lib/branding";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +18,7 @@ export default async function ErpLayout({
 
   let company = {
     companyName: "RELIABLE ASSOCIATE",
-    logoUrl: null as string | null,
+    logoUrl: DEFAULT_LOGO_URL,
   };
 
   try {
@@ -26,7 +27,10 @@ export default async function ErpLayout({
       select: { companyName: true, logoUrl: true },
     });
     if (row) {
-      company = row;
+      company = {
+        companyName: row.companyName,
+        logoUrl: resolveLogoUrl(row.logoUrl),
+      };
     }
   } catch {
     // Keep default branding if DB isn't reachable yet

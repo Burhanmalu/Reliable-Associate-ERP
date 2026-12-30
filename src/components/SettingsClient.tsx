@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { Toast, ToastMessage } from "@/components/Toast";
+import { resolveLogoUrl } from "@/lib/branding";
 
 type SettingsTab =
   | "company"
@@ -92,7 +93,9 @@ export function SettingsClient({
 
   // Company & Excel state
   const [companyName, setCompanyName] = useState(initialCompany.companyName);
-  const [logoUrl, setLogoUrl] = useState<string | null>(initialCompany.logoUrl);
+  const [logoUrl, setLogoUrl] = useState<string | null>(
+    resolveLogoUrl(initialCompany.logoUrl)
+  );
   const [excelDuplicatePolicy, setExcelDuplicatePolicy] = useState<
     "SKIP" | "UPDATE"
   >(initialCompany.excelDuplicatePolicy);

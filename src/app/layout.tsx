@@ -12,6 +12,17 @@ export const metadata: Metadata = {
   title: "RELIABLE ASSOCIATE — ERP",
   description:
     "Loan write-off and recovery customer management ERP for RELIABLE ASSOCIATE.",
+  icons: {
+    icon: [
+      { url: "/favicon.ico?v=2", sizes: "any" },
+      { url: "/icon-32.png?v=2", type: "image/png", sizes: "32x32" },
+      { url: "/icon-192.png?v=2", type: "image/png", sizes: "192x192" },
+    ],
+    shortcut: [{ url: "/favicon.ico?v=2" }],
+    apple: [
+      { url: "/apple-touch-icon.png?v=2", sizes: "180x180", type: "image/png" },
+    ],
+  },
 };
 
 export default function RootLayout({

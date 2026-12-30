@@ -1,12 +1,13 @@
-import { Building2, ShieldCheck } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
 import { prisma } from "@/lib/prisma";
+import { DEFAULT_LOGO_URL, resolveLogoUrl } from "@/lib/branding";
 import { LoginForm } from "@/components/LoginForm";
 
 export const dynamic = "force-dynamic";
 
 export default async function LoginPage() {
   let companyName = "RELIABLE ASSOCIATE";
-  let logoUrl: string | null = null;
+  let logoUrl: string = DEFAULT_LOGO_URL;
 
   try {
     const setting = await prisma.companySetting.findUnique({
@@ -15,7 +16,7 @@ export default async function LoginPage() {
     });
     if (setting) {
       companyName = setting.companyName;
-      logoUrl = setting.logoUrl;
+      logoUrl = resolveLogoUrl(setting.logoUrl);
     }
   } catch {
     // Database may not be connected yet; use default branding
@@ -25,17 +26,11 @@ export default async function LoginPage() {
     <div className="flex min-h-screen items-center justify-center bg-cream p-4">
       <div className="w-full max-w-md rounded-2xl border border-border-warm bg-surface p-8 shadow-sm">
         <div className="mb-7 flex flex-col items-center text-center">
-          {logoUrl ? (
-            <img
-              src={logoUrl}
-              alt={companyName}
-              className="mb-4 h-16 w-16 rounded-xl border border-border-warm bg-white object-contain p-1"
-            />
-          ) : (
-            <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-[#22354A] text-white">
-              <Building2 className="h-7 w-7" />
-            </div>
-          )}
+          <img
+            src={logoUrl}
+            alt={companyName}
+            className="mb-4 h-20 w-20 rounded-xl border border-border-warm bg-white object-contain p-1 shadow-xs"
+          />
           <h1 className="text-xl font-bold tracking-wide text-brown uppercase">
             {companyName}
           </h1>

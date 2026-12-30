@@ -3,7 +3,8 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Users, Settings, LogOut, Menu, X, Building2 } from "lucide-react";
+import { Users, Settings, LogOut, Menu, X } from "lucide-react";
+import { DEFAULT_LOGO_URL, resolveLogoUrl } from "@/lib/branding";
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -58,21 +59,22 @@ export function AppShell({ children, user, company }: AppShellProps) {
   const isActive = (href: string) =>
     pathname === href || pathname.startsWith(`${href}/`);
 
+  const resolvedLogoSrc = resolveLogoUrl(company.logoUrl);
+
   const sidebarContent = (
     <div className="flex h-full flex-col bg-[#22354A] text-white border-r border-[#1B2B3C]">
       {/* Brand Header */}
       <div className="flex h-16 items-center gap-3 border-b border-white/10 px-5">
-        {company.logoUrl ? (
-          <img
-            src={company.logoUrl}
-            alt={company.companyName}
-            className="h-9 w-9 rounded-lg object-contain border border-white/20 bg-white p-0.5"
-          />
-        ) : (
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0082C8] text-white">
-            <Building2 className="h-5 w-5" />
-          </div>
-        )}
+        <img
+          src={resolvedLogoSrc}
+          alt={company.companyName}
+          onError={(e) => {
+            if (!e.currentTarget.src.endsWith(DEFAULT_LOGO_URL)) {
+              e.currentTarget.src = DEFAULT_LOGO_URL;
+            }
+          }}
+          className="h-9 w-9 shrink-0 rounded-lg object-contain border border-white/20 bg-white p-0.5"
+        />
         <div className="min-w-0">
           <div className="truncate text-sm font-bold tracking-wide text-white uppercase">
             {company.companyName}
@@ -175,6 +177,16 @@ export function AppShell({ children, user, company }: AppShellProps) {
             >
               <Menu className="h-5 w-5" />
             </button>
+            <img
+              src={resolvedLogoSrc}
+              alt={company.companyName}
+              onError={(e) => {
+                if (!e.currentTarget.src.endsWith(DEFAULT_LOGO_URL)) {
+                  e.currentTarget.src = DEFAULT_LOGO_URL;
+                }
+              }}
+              className="h-7 w-7 shrink-0 rounded-md border border-white/20 bg-white object-contain p-0.5"
+            />
             <span className="truncate text-sm font-bold tracking-wide text-white uppercase">
               {company.companyName}
             </span>

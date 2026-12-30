@@ -1,0 +1,154 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  STAFF
+}
+
+enum ExcelDuplicatePolicy {
+  SKIP
+  UPDATE
+}
+
+enum CustomerType {
+  OLD
+  NEW
+}
+
+model User {
+  id                String       @id @default(cuid())
+  name              String
+  email             String       @unique
+  passwordHash      String
+  role              UserRole     @default(STAFF)
+  isActive          Boolean      @default(true)
+  createdAt         DateTime     @default(now())
+  assignedCustomers Customer[]   @relation("AssignedCustomers")
+  assignedBranches  UserBranch[]
+
+  @@index([email])
+  @@map("users")
+}
+
+model Branch {
+  id            String       @id @default(cuid())
+  branchName    String       @unique
+  createdAt     DateTime     @default(now())
+  customers     Customer[]
+  assignedUsers UserBranch[]
+
+  @@map("branches")
+}
+
+model UserBranch {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branchId  String
+  branch    Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, branchId])
+  @@index([userId])
+  @@index([branchId])
+  @@map("user_branches")
+}
+
+model Customer {
+  id                String      @id @default(cuid())
+  photoUrl          String?
+  customerName      String
+  loanNumber         String       @unique
+  customerType       CustomerType @default(NEW)
+  branchId           String
+  branch            Branch      @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  assignedToUserId  String?
+  assignedTo        User?       @relation("AssignedCustomers", fields: [assignedToUserId], references: [id], onDelete: SetNull)
+  phoneNumber        String
+  fatherName         String?
+  spouseName         String?
+  motherName         String?
+  dateOfBirth        DateTime?   @db.Date
+  companyName        String?
+  hub                String?
+  residenceAddress   String
+  officeAddress      String?
+  landmark           String?
+  dpd                Int         @default(0)
+  totalBounce        Int?
+  noOfEmiReceived    Int?
+  disbDate           DateTime?   @db.Date
+  emiStartDate       DateTime?   @db.Date
+  lastEmiDate        DateTime?   @db.Date
+  tenor              Int?
+  pos                Decimal?    @db.Decimal(14, 2)
+  emi                Decimal     @default(0) @db.Decimal(14, 2)
+  totalAmountOverdue Decimal?    @db.Decimal(14, 2)
+  emiAmountOverdue   Decimal?    @db.Decimal(14, 2)
+  lpp                Decimal     @default(0) @db.Decimal(14, 2)
+  cbc                Decimal     @default(0) @db.Decimal(14, 2)
+  lppBccDue          Decimal?    @db.Decimal(14, 2)
+  totalFinance       Decimal?    @db.Decimal(14, 2)
+  foreclosure        Decimal     @default(0) @db.Decimal(14, 2)
+  lastPaymentAmount Decimal?    @db.Decimal(14, 2)
+  lastPaymentDate   DateTime?
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+  references        Reference[]
+  feedbacks         Feedback[]
+
+  @@index([customerName])
+  @@index([loanNumber])
+  @@index([phoneNumber])
+  @@index([branchId])
+  @@index([customerType])
+  @@index([assignedToUserId])
+  @@index([hub])
+  @@index([companyName])
+  @@index([dpd])
+  @@index([lastPaymentDate])
+  @@map("customers")
+}
+
+model Reference {
+  id              String   @id @default(cuid())
+  customerId      String
+  customer        Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  referenceNumber Int
+  name            String
+  mobileNumber    String
+
+  @@unique([customerId, referenceNumber])
+  @@index([customerId])
+  @@map("references")
+}
+
+model Feedback {
+  id           String   @id @default(cuid())
+  customerId   String
+  customer     Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  feedback     String   @db.Text
+  feedbackDate DateTime @default(now())
+  createdAt    DateTime @default(now())
+
+  @@index([customerId, feedbackDate(sort: Desc)])
+  @@map("feedback")
+}
+
+model CompanySetting {
+  id                   String               @id @default("default")
+  companyName          String               @default("RELIABLE ASSOCIATE")
+  logoUrl              String?
+  excelDuplicatePolicy ExcelDuplicatePolicy @default(SKIP)
+  excelDateFormat      String               @default("DD/MM/YYYY")
+  updatedAt            DateTime             @updatedAt
+
+  @@map("company_settings")
+}

@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+@theme inline {
+  /* Official Reliable Associate Brand Palette */
+  --color-cream: #F5F8FB;        /* Main background: very light blue-grey */
+  --color-cream-soft: #ECF2F8;   /* Soft tint for table headers & hovers */
+  --color-surface: #FFFFFF;      /* Cards: pure white */
+  --color-border-warm: #E5EDF4;  /* Borders and dividers: light grey-blue */
+  --color-brown: #22354A;        /* Dark Navy Blue: structural & headings */
+  --color-brown-hover: #1A293A;  /* Darker Navy hover */
+  --color-brown-muted: #64748B;  /* Secondary text: slate grey */
+  --color-olive: #0082C8;        /* Primary Blue: buttons, active nav, links, icons */
+  --color-olive-hover: #006EA9;  /* Primary Blue hover */
+  --color-olive-soft: #EAF4FB;   /* Soft Primary Blue tint */
+  --color-olive-border: #BFE0F4; /* Soft Primary Blue border */
+  --font-sans: var(--font-inter), system-ui, -apple-system, sans-serif;
+}
+
+:root {
+  --background: #F5F8FB;
+  --foreground: #22354A;
+}
+
+html,
+body {
+  background: var(--background);
+  color: var(--foreground);
+  overflow-x: hidden;
+  max-width: 100vw;
+}
+
+/* Crisp tabular numbers for financial tables */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Minimal scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #EDF2F7;
+}
+::-webkit-scrollbar-thumb {
+  background: #C4D2DF;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #9FB2C5;
+}

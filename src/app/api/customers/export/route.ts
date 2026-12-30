@@ -1,0 +1,204 @@
+import { NextRequest, NextResponse } from "next/server";
+import * as XLSX from "xlsx";
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { requireAuth } from "@/lib/auth";
+import { formatDate } from "@/lib/format";
+
+export async function GET(req: NextRequest) {
+  const auth = await requireAuth();
+  if (auth.error) return auth.error;
+
+  try {
+    const { searchParams } = req.nextUrl;
+    const search = (searchParams.get("search") || "").trim();
+    const branchId = (searchParams.get("branchId") || "").trim();
+    const hub = (searchParams.get("hub") || "").trim();
+    const companyName = (searchParams.get("companyName") || "").trim();
+    const assignedToUserId = (searchParams.get("assignedToUserId") || "").trim();
+    const sortBy = searchParams.get("sortBy") || "createdAt";
+    const sortOrder = searchParams.get("sortOrder") === "asc" ? "asc" : "desc";
+
+    const where: Prisma.CustomerWhereInput = {};
+    if (search.length > 0) {
+      where.OR = [
+        { customerName: { contains: search, mode: "insensitive" } },
+        { loanNumber: { contains: search, mode: "insensitive" } },
+        { phoneNumber: { contains: search, mode: "insensitive" } },
+      ];
+    }
+    if (branchId.length > 0) {
+      where.branchId = branchId;
+    }
+    if (hub.length > 0) {
+      where.hub = { equals: hub, mode: "insensitive" };
+    }
+    if (companyName.length > 0) {
+      where.companyName = { equals: companyName, mode: "insensitive" };
+    }
+    // Strict backend enforcement: STAFF can only export customers assigned to them
+    if (auth.session.role === "STAFF") {
+      where.assignedToUserId = auth.session.userId;
+    } else if (assignedToUserId === "unassigned") {
+      where.assignedToUserId = null;
+    } else if (assignedToUserId.length > 0) {
+      where.assignedToUserId = assignedToUserId;
+    }
+
+    let orderBy: Prisma.CustomerOrderByWithRelationInput = { createdAt: "desc" };
+    if (sortBy === "customerName") orderBy = { customerName: sortOrder };
+    else if (sortBy === "dpd") orderBy = { dpd: sortOrder };
+    else if (sortBy === "lastPaymentDate")
+      orderBy = { lastPaymentDate: { sort: sortOrder, nulls: "last" } };
+
+    const [settings, customers] = await Promise.all([
+      prisma.companySetting.findUnique({ where: { id: "default" } }),
+      prisma.customer.findMany({
+        where,
+        orderBy,
+        include: {
+          branch: { select: { branchName: true } },
+          assignedTo: { select: { name: true, email: true } },
+          references: { orderBy: { referenceNumber: "asc" } },
+          feedbacks: {
+            orderBy: [{ feedbackDate: "desc" }, { createdAt: "desc" }],
+            take: 1,
+          },
+        },
+      }),
+    ]);
+
+    const dateFmt = settings?.excelDateFormat || "DD/MM/YYYY";
+
+    const rows = customers.map((c) => {
+      const ref1 = c.references.find((r) => r.referenceNumber === 1);
+      const ref2 = c.references.find((r) => r.referenceNumber === 2);
+      const latestFeedback = c.feedbacks[0];
+      const combinedLppBcc =
+        c.lppBccDue !== null
+          ? Number(c.lppBccDue)
+          : Number(c.lpp) + Number(c.cbc);
+      return {
+        Loan_no: c.loanNumber,
+        CustomerName: c.customerName,
+        POS: c.pos !== null ? Number(c.pos) : "",
+        TOTAL_AMOUNT_OVERDUE:
+          c.totalAmountOverdue !== null ? Number(c.totalAmountOverdue) : "",
+        EMI_AMT_OVERDUE:
+          c.emiAmountOverdue !== null ? Number(c.emiAmountOverdue) : "",
+        INSTALLMENT_AMT: Number(c.emi),
+        "LPP+BCC_Due": combinedLppBcc,
+        Branch: c.branch.branchName,
+        Hub: c.hub || "",
+        CURRENT_DPD: c.dpd,
+        Total_Bounce: c.totalBounce !== null ? c.totalBounce : "",
+        No_Of_EMI_Received:
+          c.noOfEmiReceived !== null ? c.noOfEmiReceived : "",
+        "LAST PAY DATE": c.lastPaymentDate
+          ? formatDate(c.lastPaymentDate, dateFmt)
+          : "",
+        LastpayAmount:
+          c.lastPaymentAmount !== null ? Number(c.lastPaymentAmount) : "",
+        "Father's_Name": c.fatherName || "",
+        Spouse_Name: c.spouseName || "",
+        Mother_Name: c.motherName || "",
+        DisbDate: c.disbDate ? formatDate(c.disbDate, dateFmt) : "",
+        "Date of Birth": c.dateOfBirth
+          ? formatDate(c.dateOfBirth, dateFmt)
+          : "",
+        "EMI Start Date": c.emiStartDate
+          ? formatDate(c.emiStartDate, dateFmt)
+          : "",
+        "Last EMI Date": c.lastEmiDate
+          ? formatDate(c.lastEmiDate, dateFmt)
+          : "",
+        Tenor: c.tenor !== null ? c.tenor : "",
+        TotalFinanceAmt:
+          c.totalFinance !== null ? Number(c.totalFinance) : "",
+        Company_Name: c.companyName || "",
+        "Res Add": c.residenceAddress,
+        "Off Add": c.officeAddress || "",
+        Mobile: c.phoneNumber,
+        REFERENCE1_NAME: ref1?.name || "",
+        REF1_PHONE1: ref1?.mobileNumber || "",
+        REFERENCE2_NAME: ref2?.name || "",
+        REF_PHONE1: ref2?.mobileNumber || "",
+        Feedback: latestFeedback?.feedback || "",
+        Feedback_Date: latestFeedback
+          ? formatDate(latestFeedback.feedbackDate, dateFmt)
+          : "",
+        Landmark: c.landmark || "",
+        "Assigned To": c.assignedTo?.name || "",
+        "Customer Type": c.customerType,
+      };
+    });
+
+    const worksheet = XLSX.utils.json_to_sheet(
+      rows.length > 0
+        ? rows
+        : [
+            {
+              Loan_no: "",
+              CustomerName: "",
+              POS: "",
+              TOTAL_AMOUNT_OVERDUE: "",
+              EMI_AMT_OVERDUE: "",
+              INSTALLMENT_AMT: "",
+              "LPP+BCC_Due": "",
+              Branch: "",
+              Hub: "",
+              CURRENT_DPD: "",
+              Total_Bounce: "",
+              No_Of_EMI_Received: "",
+              "LAST PAY DATE": "",
+              LastpayAmount: "",
+              "Father's_Name": "",
+              Spouse_Name: "",
+              Mother_Name: "",
+              DisbDate: "",
+              "Date of Birth": "",
+              "EMI Start Date": "",
+              "Last EMI Date": "",
+              Tenor: "",
+              TotalFinanceAmt: "",
+              Company_Name: "",
+              "Res Add": "",
+              "Off Add": "",
+              Mobile: "",
+              REFERENCE1_NAME: "",
+              REF1_PHONE1: "",
+              REFERENCE2_NAME: "",
+              REF_PHONE1: "",
+              Feedback: "",
+              Feedback_Date: "",
+              Landmark: "",
+              "Assigned To": "",
+              "Customer Type": "",
+            },
+          ]
+    );
+
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Customers");
+    const buffer = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
+
+    const filename = `reliable-associate-customers-${new Date()
+      .toISOString()
+      .slice(0, 10)}.xlsx`;
+
+    return new NextResponse(buffer, {
+      status: 200,
+      headers: {
+        "Content-Type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Content-Disposition": `attachment; filename="${filename}"`,
+      },
+    });
+  } catch (err) {
+    console.error("Excel export error:", err);
+    return NextResponse.json(
+      { error: "Failed to export customers to Excel." },
+      { status: 500 }
+    );
+  }
+}

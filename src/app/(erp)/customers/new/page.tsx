@@ -1,12 +1,12 @@
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { getSession } from "@/lib/auth";
+import { getVerifiedSession } from "@/lib/auth";
 import { CustomerForm } from "@/components/CustomerForm";
 
 export const dynamic = "force-dynamic";
 
 export default async function NewCustomerPage() {
-  const session = await getSession();
+  const session = await getVerifiedSession();
   if (!session) redirect("/login");
 
   const isStaff = session.role === "STAFF";

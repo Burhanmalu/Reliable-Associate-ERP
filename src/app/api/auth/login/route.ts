@@ -3,6 +3,12 @@ import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { attachSessionCookie, signSessionToken } from "@/lib/auth";
 import { loginSchema } from "@/lib/validation";
+import {
+  checkLoginRateLimit,
+  getClientIp,
+  recordFailedLoginAttempt,
+  resetLoginRateLimit,
+} from "@/lib/rateLimit";
 
 export async function POST(req: NextRequest) {
   try {
@@ -16,6 +22,23 @@ export async function POST(req: NextRequest) {
     }
 
     const email = parsed.data.email.toLowerCase();
+    const ip = getClientIp(req.headers);
+    const rateKeys = [`ip:${ip}`, `email:${email}`];
+
+    const rateStatus = await checkLoginRateLimit(rateKeys);
+    if (!rateStatus.allowed) {
+      return NextResponse.json(
+        {
+          error:
+            "Too many failed login attempts. Please wait before trying again.",
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rateStatus.retryAfterSeconds) },
+        }
+      );
+    }
+
     const user = await prisma.user.findUnique({
       where: { email },
       select: {
@@ -29,6 +52,16 @@ export async function POST(req: NextRequest) {
     });
 
     if (!user) {
+      await recordFailedLoginAttempt(rateKeys);
+      return NextResponse.json(
+        { error: "Invalid email or password." },
+        { status: 401 }
+      );
+    }
+
+    const valid = await bcrypt.compare(parsed.data.password, user.passwordHash);
+    if (!valid) {
+      await recordFailedLoginAttempt(rateKeys);
       return NextResponse.json(
         { error: "Invalid email or password." },
         { status: 401 }
@@ -42,13 +75,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const valid = await bcrypt.compare(parsed.data.password, user.passwordHash);
-    if (!valid) {
-      return NextResponse.json(
-        { error: "Invalid email or password." },
-        { status: 401 }
-      );
-    }
+    // Successful authentication clears failed attempts for this IP and email
+    await resetLoginRateLimit(rateKeys);
 
     const token = await signSessionToken({
       userId: user.id,
@@ -68,7 +96,7 @@ export async function POST(req: NextRequest) {
     attachSessionCookie(response, token);
     return response;
   } catch (err) {
-    console.error("Login error:", err);
+    console.error("Login error:", err instanceof Error ? err.name : "Unknown");
     return NextResponse.json(
       { error: "Unable to sign in. Check database connection." },
       { status: 500 }

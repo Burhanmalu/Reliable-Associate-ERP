@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAuth } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 import { getImportJob } from "@/lib/importJobStore";
 
 export const dynamic = "force-dynamic";
@@ -8,11 +8,11 @@ export async function GET(
   req: NextRequest,
   context: { params: Promise<{ jobId: string }> }
 ) {
-  const auth = await requireAuth();
+  const auth = await requireAdmin();
   if (auth.error) return auth.error;
 
   const { jobId } = await context.params;
-  const job = getImportJob(jobId);
+  const job = await getImportJob(jobId);
   if (!job) {
     return NextResponse.json(
       { error: "Import job not found or expired." },

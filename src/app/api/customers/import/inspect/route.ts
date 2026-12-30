@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAuth } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 import { autoMapHeaders } from "@/lib/excelMapping";
 import {
   decryptExcelBufferIfNeeded,
@@ -9,7 +9,7 @@ import {
 } from "@/lib/smartImport";
 
 export async function POST(req: NextRequest) {
-  const auth = await requireAuth();
+  const auth = await requireAdmin();
   if (auth.error) return auth.error;
 
   try {

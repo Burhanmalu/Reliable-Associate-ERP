@@ -5,9 +5,12 @@ import { jwtVerify } from "jose";
 const SESSION_COOKIE_NAME = "ra_session";
 
 function getSecretKey(): Uint8Array {
-  const secret =
-    process.env.AUTH_SECRET ||
-    "reliable-associate-dev-only-secret-change-in-production-32chars";
+  const secret = process.env.AUTH_SECRET?.trim();
+  if (!secret || secret.length < 32) {
+    throw new Error(
+      "AUTH_SECRET environment variable must be configured with at least 32 characters."
+    );
+  }
   return new TextEncoder().encode(secret);
 }
 

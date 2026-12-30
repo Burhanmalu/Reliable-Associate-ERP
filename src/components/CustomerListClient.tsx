@@ -151,7 +151,10 @@ export function CustomerListClient({
   ]);
 
   useEffect(() => {
-    fetchCustomers();
+    const timer = setTimeout(() => {
+      void fetchCustomers();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [fetchCustomers]);
 
   const toggleSort = (column: string) => {
@@ -233,14 +236,16 @@ export function CustomerListClient({
         </div>
 
         <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-          <button
-            type="button"
-            onClick={() => setImportOpen(true)}
-            className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-border-warm bg-surface px-3.5 py-2 text-sm font-medium text-brown transition hover:bg-cream-soft sm:min-h-[40px]"
-          >
-            <Upload className="h-4 w-4 text-brown-muted" />
-            <span>Import Excel</span>
-          </button>
+          {userRole === "ADMIN" && (
+            <button
+              type="button"
+              onClick={() => setImportOpen(true)}
+              className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-border-warm bg-surface px-3.5 py-2 text-sm font-medium text-brown transition hover:bg-cream-soft sm:min-h-[40px]"
+            >
+              <Upload className="h-4 w-4 text-brown-muted" />
+              <span>Import Excel</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleExport}
@@ -690,15 +695,17 @@ export function CustomerListClient({
         onCancel={() => setDeleteTarget(null)}
       />
 
-      {/* Smart Excel Import Modal */}
-      <SmartImportModal
-        open={importOpen}
-        onClose={() => setImportOpen(false)}
-        onSuccess={(msg) => {
-          setToast({ type: "success", text: msg });
-          fetchCustomers();
-        }}
-      />
+      {/* Smart Excel Import Modal (ADMIN only) */}
+      {userRole === "ADMIN" && (
+        <SmartImportModal
+          open={importOpen}
+          onClose={() => setImportOpen(false)}
+          onSuccess={(msg) => {
+            setToast({ type: "success", text: msg });
+            fetchCustomers();
+          }}
+        />
+      )}
 
       <Toast toast={toast} onClose={() => setToast(null)} />
     </div>

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireAuth } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 import { ImportFieldKey } from "@/lib/excelMapping";
 import {
   analyzeSmartImport,
@@ -11,7 +11,12 @@ import {
   SmartImportAnalysis,
   validateExcelUpload,
 } from "@/lib/smartImport";
-import { createImportJob, updateImportJob } from "@/lib/importJobStore";
+import {
+  createImportJob,
+  findActiveImportJobForUser,
+  flushImportJob,
+  updateImportJob,
+} from "@/lib/importJobStore";
 import { classifyImportRowException } from "@/lib/importErrorClassifier";
 
 async function runImportJob(jobId: string, analysis: SmartImportAnalysis) {
@@ -352,22 +357,32 @@ async function runImportJob(jobId: string, analysis: SmartImportAnalysis) {
       }
     }
 
-    updateImportJob(jobId, (j) => {
-      j.finishedAt = new Date().toISOString();
-      j.status = j.failed > 0 ? (j.successful > 0 ? "partial" : "failed") : "completed";
-    });
+    updateImportJob(
+      jobId,
+      (j) => {
+        j.finishedAt = new Date().toISOString();
+        j.status = j.failed > 0 ? (j.successful > 0 ? "partial" : "failed") : "completed";
+      },
+      true
+    );
+    await flushImportJob(jobId);
   } catch (err) {
     console.error("Import job fatal error:", err);
-    updateImportJob(jobId, (j) => {
-      j.status = "failed";
-      j.errorMessage = "Import could not be completed due to an unexpected server error.";
-      j.finishedAt = new Date().toISOString();
-    });
+    updateImportJob(
+      jobId,
+      (j) => {
+        j.status = "failed";
+        j.errorMessage = "Import could not be completed due to an unexpected server error.";
+        j.finishedAt = new Date().toISOString();
+      },
+      true
+    );
+    await flushImportJob(jobId);
   }
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireAuth();
+  const auth = await requireAdmin();
   if (auth.error) return auth.error;
 
   try {
@@ -419,9 +434,22 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Concurrent / duplicate import guard: reject if this ADMIN already has a running import job
+    const activeJob = await findActiveImportJobForUser(auth.session.userId);
+    if (activeJob) {
+      return NextResponse.json(
+        {
+          error:
+            "An Excel import is already running for your account. Please wait for it to complete before starting another.",
+          activeJobId: activeJob.jobId,
+        },
+        { status: 409 }
+      );
+    }
+
     const analysis = await analyzeSmartImport(rows, headers, customMapping);
 
-    const job = createImportJob({
+    const job = await createImportJob({
       ownerUserId: auth.session.userId,
       totalRecords: analysis.summary.totalRows,
       initialErrors: analysis.errors,

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { promises as fs } from "fs";
-import { getSession } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+import { requireAuth } from "@/lib/auth";
 import {
   getContentTypeForFileName,
   resolveSafeUploadPath,
@@ -15,17 +16,43 @@ export async function GET(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  // Branding logo is allowed on login screen; customer photos require auth
-  if (segments[0] !== "branding") {
-    const session = await getSession();
-    if (!session) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-  }
+  const [folder, fileName] = segments;
 
+  // Validate safe path first to prevent path traversal
   const fullPath = resolveSafeUploadPath(segments);
   if (!fullPath) {
     return NextResponse.json({ error: "Invalid file path" }, { status: 400 });
+  }
+
+  // Branding logo is allowed on the login screen; customer photos require auth + ownership
+  if (folder !== "branding") {
+    const auth = await requireAuth();
+    if (auth.error) return auth.error;
+
+    if (folder === "customers") {
+      const photoUrl = `/api/files/customers/${fileName}`;
+      const customer = await prisma.customer.findFirst({
+        where: { photoUrl },
+        select: { id: true, assignedToUserId: true },
+      });
+
+      if (!customer) {
+        return NextResponse.json(
+          { error: "Customer photo not found." },
+          { status: 404 }
+        );
+      }
+
+      if (
+        auth.session.role === "STAFF" &&
+        customer.assignedToUserId !== auth.session.userId
+      ) {
+        return NextResponse.json(
+          { error: "Forbidden: You do not have access to this customer photo." },
+          { status: 403 }
+        );
+      }
+    }
   }
 
   try {
@@ -33,8 +60,9 @@ export async function GET(
     return new NextResponse(fileBuffer, {
       status: 200,
       headers: {
-        "Content-Type": getContentTypeForFileName(segments[1]),
+        "Content-Type": getContentTypeForFileName(fileName),
         "Cache-Control": "private, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
       },
     });
   } catch {

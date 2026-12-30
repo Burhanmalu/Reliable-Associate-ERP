@@ -7,11 +7,24 @@ export async function GET() {
   const auth = await requireAuth();
   if (auth.error) return auth.error;
 
+  const isStaff = auth.session.role === "STAFF";
   const branches = await prisma.branch.findMany({
+    where: isStaff
+      ? {
+          OR: [
+            { assignedUsers: { some: { userId: auth.session.userId } } },
+            { customers: { some: { assignedToUserId: auth.session.userId } } },
+          ],
+        }
+      : undefined,
     orderBy: { branchName: "asc" },
     include: {
       _count: {
-        select: { customers: true },
+        select: {
+          customers: isStaff
+            ? { where: { assignedToUserId: auth.session.userId } }
+            : true,
+        },
       },
     },
   });

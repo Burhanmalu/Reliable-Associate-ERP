@@ -385,6 +385,7 @@ export function SmartImportModal({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeJobIdRef = useRef<string | null>(null);
+  const pollJobRef = useRef<((jobId: string, attempt?: number) => Promise<void>) | null>(null);
   const errorCursorRef = useRef<number>(0);
   const seenErrorKeysRef = useRef<Set<string>>(new Set());
 
@@ -480,7 +481,7 @@ export function SmartImportModal({
 
         if (data.job.status === "running") {
           pollTimerRef.current = setTimeout(() => {
-            void pollJobStatus(jobId, 0);
+            void pollJobRef.current?.(jobId, 0);
           }, 400);
         } else {
           stopPolling();
@@ -502,12 +503,16 @@ export function SmartImportModal({
         setReconnecting(true);
         const delay = Math.min(4000, 800 + attempt * 500);
         pollTimerRef.current = setTimeout(() => {
-          void pollJobStatus(jobId, attempt + 1);
+          void pollJobRef.current?.(jobId, attempt + 1);
         }, delay);
       }
     },
     [onSuccess, stopPolling]
   );
+
+  useEffect(() => {
+    pollJobRef.current = pollJobStatus;
+  }, [pollJobStatus]);
 
   if (!open) return null;
 

@@ -152,3 +152,38 @@ model CompanySetting {
 
   @@map("company_settings")
 }
+
+model LoginRateLimit {
+  key            String    @id
+  attempts       Int       @default(0)
+  firstAttemptAt DateTime  @default(now())
+  lastAttemptAt  DateTime  @default(now())
+  blockedUntil   DateTime?
+
+  @@index([blockedUntil])
+  @@map("login_rate_limits")
+}
+
+model ImportJob {
+  id            String    @id @default(cuid())
+  ownerUserId   String
+  status        String    @default("running")
+  totalRecords  Int       @default(0)
+  processed     Int       @default(0)
+  successful    Int       @default(0)
+  failed        Int       @default(0)
+  remaining     Int       @default(0)
+  oldUpdated    Int       @default(0)
+  newCreated    Int       @default(0)
+  unchanged     Int       @default(0)
+  feedbackAdded Int       @default(0)
+  errors        Json      @default("[]")
+  errorMessage  String?
+  startedAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  finishedAt    DateTime?
+
+  @@index([ownerUserId, status])
+  @@index([updatedAt])
+  @@map("import_jobs")
+}

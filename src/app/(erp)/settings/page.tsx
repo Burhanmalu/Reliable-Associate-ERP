@@ -1,12 +1,12 @@
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { getSession } from "@/lib/auth";
+import { getVerifiedSession } from "@/lib/auth";
 import { SettingsClient } from "@/components/SettingsClient";
 
 export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
-  const session = await getSession();
+  const session = await getVerifiedSession();
   if (!session) redirect("/login");
 
   const [companySetting, branches, users] = await Promise.all([
@@ -20,10 +20,27 @@ export default async function SettingsPage() {
         excelDateFormat: "DD/MM/YYYY",
       },
     }),
-    prisma.branch.findMany({
-      orderBy: { branchName: "asc" },
-      include: { _count: { select: { customers: true } } },
-    }),
+    session.role === "ADMIN"
+      ? prisma.branch.findMany({
+          orderBy: { branchName: "asc" },
+          include: { _count: { select: { customers: true } } },
+        })
+      : prisma.branch.findMany({
+          where: {
+            OR: [
+              { assignedUsers: { some: { userId: session.userId } } },
+              { customers: { some: { assignedToUserId: session.userId } } },
+            ],
+          },
+          orderBy: { branchName: "asc" },
+          include: {
+            _count: {
+              select: {
+                customers: { where: { assignedToUserId: session.userId } },
+              },
+            },
+          },
+        }),
     session.role === "ADMIN"
       ? prisma.user.findMany({
           orderBy: { createdAt: "desc" },

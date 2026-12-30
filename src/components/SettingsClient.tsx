@@ -1013,13 +1013,16 @@ export function SettingsClient({
               Download the current Excel template (with standard column headers
               matching the importer) to prepare bulk uploads safely.
             </p>
-            <a
-              href="/api/customers/export"
+            <button
+              type="button"
+              onClick={() => {
+                window.location.assign("/api/customers/export");
+              }}
               className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-border-warm bg-white px-3.5 py-2 text-xs font-semibold text-brown hover:bg-cream-soft"
             >
               <Download className="h-3.5 w-3.5 text-olive" />
               Download Excel Export / Template
-            </a>
+            </button>
           </div>
 
           {isAdmin && (

@@ -16,9 +16,12 @@ export interface SessionPayload {
 }
 
 function getSecretKey(): Uint8Array {
-  const secret =
-    process.env.AUTH_SECRET ||
-    "reliable-associate-dev-only-secret-change-in-production-32chars";
+  const secret = process.env.AUTH_SECRET?.trim();
+  if (!secret || secret.length < 32) {
+    throw new Error(
+      "AUTH_SECRET environment variable must be configured with at least 32 characters."
+    );
+  }
   return new TextEncoder().encode(secret);
 }
 
@@ -64,6 +67,31 @@ export async function getSession(): Promise<SessionPayload | null> {
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
   return verifySessionToken(token);
+}
+
+/**
+ * Verifies the JWT cookie AND checks PostgreSQL for active status and current role.
+ * Use this in protected SSR pages so deactivated or demoted users cannot render pages.
+ */
+export async function getVerifiedSession(): Promise<SessionPayload | null> {
+  const session = await getSession();
+  if (!session) return null;
+
+  const dbUser = await prisma.user.findUnique({
+    where: { id: session.userId },
+    select: { id: true, name: true, email: true, role: true, isActive: true },
+  });
+
+  if (!dbUser || !dbUser.isActive) {
+    return null;
+  }
+
+  return {
+    userId: dbUser.id,
+    email: dbUser.email,
+    name: dbUser.name,
+    role: dbUser.role,
+  };
 }
 
 export function attachSessionCookie(res: NextResponse, token: string): void {

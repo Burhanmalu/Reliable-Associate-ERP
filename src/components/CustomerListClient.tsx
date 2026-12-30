@@ -371,52 +371,58 @@ export function CustomerListClient({
           </div>
         )}
 
-        <div className="max-h-[calc(100vh-300px)] overflow-auto">
-          <table className="w-full min-w-[1390px] border-collapse text-left text-sm">
+        <div className="max-h-[calc(100vh-250px)] overflow-auto">
+          <table className="w-full min-w-[980px] border-collapse text-left text-xs xl:text-sm">
             <thead className="sticky top-0 z-20 bg-[#EDF2F8]">
-              <tr className="border-b border-border-warm text-xs font-semibold tracking-wide text-brown-muted">
-                <th className="min-w-[140px] whitespace-nowrap border-r border-border-warm/80 bg-[#EDF2F8] px-3.5 py-3.5 sm:sticky sm:left-0 sm:z-30">
+              <tr className="border-b border-border-warm text-[11px] font-semibold uppercase tracking-wide text-brown-muted">
+                <th className="whitespace-nowrap border-r border-border-warm/80 bg-[#EDF2F8] px-3 py-3 sm:sticky sm:left-0 sm:z-30 sm:shadow-[4px_0_8px_-4px_rgba(34,53,74,0.10)]">
                   Loan_no
                 </th>
-                <th className="min-w-[210px] whitespace-nowrap px-3.5 py-3.5">
+                <th className="min-w-[175px] whitespace-nowrap px-3 py-3">
                   <button
                     type="button"
                     onClick={() => toggleSort("customerName")}
-                    className="inline-flex items-center gap-1 hover:text-brown"
+                    className="inline-flex items-center gap-1 uppercase hover:text-brown"
                   >
                     CustomerName
                     <ArrowUpDown className="h-3.5 w-3.5" />
                   </button>
                 </th>
-                <th className="min-w-[125px] whitespace-nowrap px-3.5 py-3.5">
+                <th className="whitespace-nowrap px-2.5 py-3">
                   Mobile
                 </th>
-                <th className="min-w-[135px] whitespace-nowrap px-3.5 py-3.5">
+                <th className="whitespace-nowrap px-2.5 py-3">
                   Branch
                 </th>
-                <th className="min-w-[145px] whitespace-nowrap px-3.5 py-3.5">
+                <th className="whitespace-nowrap px-2.5 py-3">
                   Hub
                 </th>
-                <th className="min-w-[115px] whitespace-nowrap px-3.5 py-3.5 text-center">
+                <th
+                  className="whitespace-nowrap px-2 py-3 text-center"
+                  title="CURRENT_DPD"
+                >
                   <button
                     type="button"
                     onClick={() => toggleSort("dpd")}
-                    className="inline-flex items-center gap-1 hover:text-brown"
+                    className="inline-flex items-center gap-1 uppercase hover:text-brown"
                   >
-                    CURRENT_DPD
+                    DPD
                     <ArrowUpDown className="h-3.5 w-3.5" />
                   </button>
                 </th>
-                <th className="min-w-[130px] whitespace-nowrap px-3.5 py-3.5 text-right">
+                <th className="whitespace-nowrap px-2.5 py-3 text-right">
                   POS
                 </th>
-                <th className="min-w-[180px] whitespace-nowrap px-3.5 py-3.5 text-right">
-                  TOTAL_AMOUNT_OVERDUE
+                <th
+                  className="whitespace-nowrap px-2.5 py-3 text-right"
+                  title="TOTAL_AMOUNT_OVERDUE"
+                >
+                  Overdue
                 </th>
-                <th className="min-w-[165px] whitespace-nowrap px-3.5 py-3.5">
+                <th className="whitespace-nowrap px-2.5 py-3">
                   Assigned To
                 </th>
-                <th className="min-w-[110px] whitespace-nowrap border-l border-border-warm/80 bg-[#EDF2F8] px-3.5 py-3.5 text-right sm:sticky sm:right-0 sm:z-30">
+                <th className="whitespace-nowrap border-l border-border-warm/80 bg-[#EDF2F8] px-2.5 py-3 text-right sm:sticky sm:right-0 sm:z-30 sm:shadow-[-4px_0_8px_-4px_rgba(34,53,74,0.10)]">
                   Actions
                 </th>
               </tr>
@@ -467,7 +473,7 @@ export function CustomerListClient({
                     onClick={() => router.push(`/customers/${c.id}`)}
                     className="group cursor-pointer bg-white transition hover:bg-olive-soft/45"
                   >
-                    <td className="whitespace-nowrap border-r border-border-warm/80 bg-white px-3.5 py-3 align-middle font-medium text-brown tabular-nums transition group-hover:bg-[#F3F8FC] sm:sticky sm:left-0 sm:z-10">
+                    <td className="whitespace-nowrap border-r border-border-warm/80 bg-white px-3 py-2.5 align-middle font-medium text-brown tabular-nums transition group-hover:bg-[#F3F8FC] sm:sticky sm:left-0 sm:z-10 sm:shadow-[4px_0_8px_-4px_rgba(34,53,74,0.10)]">
                       <div className="inline-flex items-center gap-1.5">
                         <span className="whitespace-nowrap">{c.loanNumber}</span>
                         {c.customerType && (
@@ -483,16 +489,16 @@ export function CustomerListClient({
                         )}
                       </div>
                     </td>
-                    <td className="max-w-[230px] px-3.5 py-3 align-middle">
-                      <div className="flex items-center gap-2.5">
+                    <td className="max-w-[190px] px-3 py-2.5 align-middle">
+                      <div className="flex items-center gap-2">
                         {c.photoUrl ? (
                           <img
                             src={c.photoUrl}
                             alt={c.customerName}
-                            className="h-8 w-8 shrink-0 rounded-full border border-border-warm object-cover"
+                            className="h-7 w-7 shrink-0 rounded-full border border-border-warm object-cover"
                           />
                         ) : (
-                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border-warm bg-cream-soft text-[11px] font-semibold text-brown">
+                          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border-warm bg-cream-soft text-[10px] font-semibold text-brown">
                             {getInitials(c.customerName)}
                           </div>
                         )}
@@ -504,7 +510,7 @@ export function CustomerListClient({
                             {c.customerName}
                           </div>
                           {c.feedbackCount > 0 && (
-                            <div className="whitespace-nowrap text-[11px] text-brown-muted">
+                            <div className="whitespace-nowrap text-[10px] text-brown-muted">
                               {c.feedbackCount} feedback{" "}
                               {c.feedbackCount === 1 ? "entry" : "entries"}
                             </div>
@@ -512,52 +518,52 @@ export function CustomerListClient({
                         </div>
                       </div>
                     </td>
-                    <td className="whitespace-nowrap px-3.5 py-3 align-middle text-brown tabular-nums">
+                    <td className="whitespace-nowrap px-2.5 py-2.5 align-middle text-brown tabular-nums">
                       {c.phoneNumber}
                     </td>
                     <td
-                      className="max-w-[180px] truncate whitespace-nowrap px-3.5 py-3 align-middle text-brown-muted"
+                      className="max-w-[125px] truncate whitespace-nowrap px-2.5 py-2.5 align-middle text-brown-muted"
                       title={c.branchName}
                     >
                       {c.branchName}
                     </td>
                     <td
-                      className="max-w-[200px] truncate whitespace-nowrap px-3.5 py-3 align-middle text-brown-muted"
+                      className="max-w-[120px] truncate whitespace-nowrap px-2.5 py-2.5 align-middle text-brown-muted"
                       title={c.hub || undefined}
                     >
                       {c.hub || "—"}
                     </td>
-                    <td className="whitespace-nowrap px-3.5 py-3 text-center align-middle">
+                    <td className="whitespace-nowrap px-2 py-2.5 text-center align-middle">
                       <span
-                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold tabular-nums ${dpdBadgeClass(
+                        className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold tabular-nums ${dpdBadgeClass(
                           c.dpd
                         )}`}
                       >
                         {c.dpd}
                       </span>
                     </td>
-                    <td className="whitespace-nowrap px-3.5 py-3 text-right align-middle font-medium text-brown tabular-nums">
+                    <td className="whitespace-nowrap px-2.5 py-2.5 text-right align-middle font-medium text-brown tabular-nums">
                       {formatCurrency(c.pos)}
                     </td>
-                    <td className="whitespace-nowrap px-3.5 py-3 text-right align-middle text-brown tabular-nums">
+                    <td className="whitespace-nowrap px-2.5 py-2.5 text-right align-middle text-brown tabular-nums">
                       {formatCurrency(c.totalAmountOverdue)}
                     </td>
-                    <td className="max-w-[190px] whitespace-nowrap px-3.5 py-3 align-middle">
+                    <td className="max-w-[130px] whitespace-nowrap px-2.5 py-2.5 align-middle">
                       {c.assignedToName ? (
                         <span
-                          className="inline-flex max-w-[165px] truncate rounded-full border border-olive-border bg-olive-soft px-2.5 py-0.5 text-xs font-medium text-brown"
+                          className="inline-flex max-w-[120px] truncate rounded-full border border-olive-border bg-olive-soft px-2 py-0.5 text-[11px] font-medium text-brown"
                           title={c.assignedToName}
                         >
                           {c.assignedToName}
                         </span>
                       ) : (
-                        <span className="text-xs text-brown-muted">
+                        <span className="text-[11px] text-brown-muted">
                           Unassigned
                         </span>
                       )}
                     </td>
                     <td
-                      className="whitespace-nowrap border-l border-border-warm/80 bg-white px-3.5 py-3 text-right align-middle transition group-hover:bg-[#F3F8FC] sm:sticky sm:right-0 sm:z-10"
+                      className="whitespace-nowrap border-l border-border-warm/80 bg-white px-2 py-2.5 text-right align-middle transition group-hover:bg-[#F3F8FC] sm:sticky sm:right-0 sm:z-10 sm:shadow-[-4px_0_8px_-4px_rgba(34,53,74,0.10)]"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <div className="inline-flex items-center gap-1">

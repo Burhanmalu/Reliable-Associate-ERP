@@ -1,4 +1,6 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { attachSessionCookie, signSessionToken } from "@/lib/auth";
@@ -9,6 +11,75 @@ import {
   recordFailedLoginAttempt,
   resetLoginRateLimit,
 } from "@/lib/rateLimit";
+
+function classifyLoginError(err: unknown): {
+  status: number;
+  message: string;
+  code: string;
+} {
+  const ref = crypto.randomUUID().slice(0, 8);
+  const rawMsg = err instanceof Error ? err.message : String(err ?? "");
+  const lowerMsg = rawMsg.toLowerCase();
+
+  let prismaCode: string | undefined;
+  let status = 500;
+  let message = `Unable to sign in due to a server error (Ref: ${ref}).`;
+
+  if (lowerMsg.includes("auth_secret")) {
+    status = 500;
+    message = `Server authentication configuration is missing or invalid (Ref: ${ref}).`;
+  } else if (err instanceof Prisma.PrismaClientKnownRequestError) {
+    prismaCode = err.code;
+    if (err.code === "P2021" || err.code === "P2022") {
+      status = 500;
+      message = `Database schema is out of sync (missing table or column) [${err.code}] (Ref: ${ref}).`;
+    } else if (err.code === "P2024" || err.code === "P1008") {
+      status = 503;
+      message = `Database connection timed out [${err.code}] (Ref: ${ref}).`;
+    } else if (err.code === "P1001" || err.code === "P1002") {
+      status = 503;
+      message = `Database server is unreachable [${err.code}] (Ref: ${ref}).`;
+    } else if (err.code === "P1000") {
+      status = 500;
+      message = `Database authentication failed [${err.code}] (Ref: ${ref}).`;
+    } else if (err.code === "P1011") {
+      status = 500;
+      message = `Database TLS/SSL configuration error [${err.code}] (Ref: ${ref}).`;
+    } else {
+      status = 500;
+      message = `Database request failed [${err.code}] (Ref: ${ref}).`;
+    }
+  } else if (err instanceof Prisma.PrismaClientInitializationError) {
+    prismaCode = err.errorCode;
+    if (lowerMsg.includes("ssl") || lowerMsg.includes("tls") || lowerMsg.includes("certificate")) {
+      status = 500;
+      message = `Database TLS/SSL configuration error (Ref: ${ref}).`;
+    } else if (lowerMsg.includes("authentication failed") || prismaCode === "P1000") {
+      status = 500;
+      message = `Database credentials are invalid (Ref: ${ref}).`;
+    } else if (lowerMsg.includes("timed out") || prismaCode === "P1008") {
+      status = 503;
+      message = `Database connection timed out (Ref: ${ref}).`;
+    } else if (lowerMsg.includes("can't reach") || prismaCode === "P1001") {
+      status = 503;
+      message = `Database server is unreachable (Ref: ${ref}).`;
+    } else {
+      status = 503;
+      message = `Unable to initialize database connection (Ref: ${ref}).`;
+    }
+  } else if (err instanceof TypeError && lowerMsg.includes("undefined")) {
+    status = 500;
+    message = `Server database client is out of sync. Please restart the application (Ref: ${ref}).`;
+  }
+
+  // Safe server-side log (never logs password, DATABASE_URL, AUTH_SECRET, tokens, or SQL params)
+  const safeName = err instanceof Error ? err.name : typeof err;
+  console.error(
+    `[LoginError] ref=${ref} name=${safeName} code=${prismaCode ?? "none"} status=${status}`
+  );
+
+  return { status, message, code: prismaCode ?? safeName };
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -96,10 +167,10 @@ export async function POST(req: NextRequest) {
     attachSessionCookie(response, token);
     return response;
   } catch (err) {
-    console.error("Login error:", err instanceof Error ? err.name : "Unknown");
+    const classified = classifyLoginError(err);
     return NextResponse.json(
-      { error: "Unable to sign in. Check database connection." },
-      { status: 500 }
+      { error: classified.message },
+      { status: classified.status }
     );
   }
 }

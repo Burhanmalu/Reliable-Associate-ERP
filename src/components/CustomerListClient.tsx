@@ -58,8 +58,6 @@ interface CustomerRow {
 interface CustomerListClientProps {
   branches: BranchOption[];
   users: UserOption[];
-  hubs: string[];
-  companies: string[];
   userRole: "ADMIN" | "STAFF";
   defaultDuplicatePolicy: "SKIP" | "UPDATE";
   dateFormat: string;
@@ -68,8 +66,6 @@ interface CustomerListClientProps {
 export function CustomerListClient({
   branches,
   users,
-  hubs,
-  companies,
   userRole,
 }: CustomerListClientProps) {
   const router = useRouter();
@@ -80,8 +76,6 @@ export function CustomerListClient({
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [branchId, setBranchId] = useState("");
-  const [hub, setHub] = useState("");
-  const [companyName, setCompanyName] = useState("");
   const [assignedToUserId, setAssignedToUserId] = useState("");
   const [sortBy, setSortBy] = useState("createdAt");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
@@ -119,8 +113,6 @@ export function CustomerListClient({
       });
       if (search) params.set("search", search);
       if (branchId) params.set("branchId", branchId);
-      if (hub) params.set("hub", hub);
-      if (companyName) params.set("companyName", companyName);
       if (assignedToUserId) params.set("assignedToUserId", assignedToUserId);
 
       const res = await fetch(`/api/customers?${params.toString()}`);
@@ -143,8 +135,6 @@ export function CustomerListClient({
     pageSize,
     search,
     branchId,
-    hub,
-    companyName,
     assignedToUserId,
     sortBy,
     sortOrder,
@@ -171,8 +161,6 @@ export function CustomerListClient({
     const params = new URLSearchParams({ sortBy, sortOrder });
     if (search) params.set("search", search);
     if (branchId) params.set("branchId", branchId);
-    if (hub) params.set("hub", hub);
-    if (companyName) params.set("companyName", companyName);
     if (assignedToUserId) params.set("assignedToUserId", assignedToUserId);
     window.location.href = `/api/customers/export?${params.toString()}`;
   };
@@ -227,7 +215,7 @@ export function CustomerListClient({
               <Users className="h-3.5 w-3.5" />
               {totalAllCustomers.toLocaleString("en-IN")} Total Customers
             </span>
-            {(search || branchId || hub || companyName || assignedToUserId) && (
+            {(search || branchId || assignedToUserId) && (
               <span className="text-xs">
                 Showing {total.toLocaleString("en-IN")} matching record(s)
               </span>
@@ -267,7 +255,11 @@ export function CustomerListClient({
       {/* Filters & Search Toolbar */}
       <div className="rounded-xl border border-border-warm bg-surface p-4 shadow-xs">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12">
-          <div className="relative sm:col-span-2 lg:col-span-4">
+          <div
+            className={`relative sm:col-span-2 ${
+              userRole === "ADMIN" ? "lg:col-span-4" : "lg:col-span-6"
+            }`}
+          >
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-brown-muted" />
             <input
               type="text"
@@ -365,46 +357,6 @@ export function CustomerListClient({
               <option value={25}>25 per page</option>
               <option value={50}>50 per page</option>
               <option value={100}>100 per page</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="mt-3 grid grid-cols-1 gap-3 border-t border-border-warm pt-3 sm:grid-cols-2 lg:grid-cols-12">
-          <div className="lg:col-span-3">
-            <select
-              value={hub}
-              onChange={(e) => {
-                setHub(e.target.value);
-                setPage(1);
-              }}
-              aria-label="Filter by hub"
-              className="h-10 w-full rounded-lg border border-border-warm bg-white px-3 text-sm text-brown focus:border-olive focus:outline-none focus:ring-2 focus:ring-olive/20"
-            >
-              <option value="">All Hubs</option>
-              {hubs.map((h) => (
-                <option key={h} value={h}>
-                  {h}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="lg:col-span-3">
-            <select
-              value={companyName}
-              onChange={(e) => {
-                setCompanyName(e.target.value);
-                setPage(1);
-              }}
-              aria-label="Filter by company name"
-              className="h-10 w-full rounded-lg border border-border-warm bg-white px-3 text-sm text-brown focus:border-olive focus:outline-none focus:ring-2 focus:ring-olive/20"
-            >
-              <option value="">All Company_Name (Employer)</option>
-              {companies.map((comp) => (
-                <option key={comp} value={comp}>
-                  {comp}
-                </option>
-              ))}
             </select>
           </div>
         </div>

@@ -14,8 +14,6 @@ export async function GET(req: NextRequest) {
     const { searchParams } = req.nextUrl;
     const search = (searchParams.get("search") || "").trim();
     const branchId = (searchParams.get("branchId") || "").trim();
-    const hub = (searchParams.get("hub") || "").trim();
-    const companyName = (searchParams.get("companyName") || "").trim();
     const assignedToUserId = (searchParams.get("assignedToUserId") || "").trim();
     const sortBy = searchParams.get("sortBy") || "createdAt";
     const sortOrder = searchParams.get("sortOrder") === "asc" ? "asc" : "desc";
@@ -39,14 +37,6 @@ export async function GET(req: NextRequest) {
 
     if (branchId.length > 0) {
       where.branchId = branchId;
-    }
-
-    if (hub.length > 0) {
-      where.hub = { equals: hub, mode: "insensitive" };
-    }
-
-    if (companyName.length > 0) {
-      where.companyName = { equals: companyName, mode: "insensitive" };
     }
 
     // Strict backend enforcement: STAFF can ONLY see customers assigned to them

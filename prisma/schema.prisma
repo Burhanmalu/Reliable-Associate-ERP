@@ -114,6 +114,7 @@ model Customer {
   feedbacks         Feedback[]
   assignments       CustomerAssignment[]
   payments          PaymentRecord[]
+  statusAudits      StatusChangeAudit[]
 
   @@index([customerName])
   @@index([loanNumber])
@@ -145,13 +146,41 @@ model PaymentRecord {
 }
 
 model MonthlyResetLog {
-  id             String   @id @default(cuid())
-  cycleKey       String   @unique
-  executedAt     DateTime @default(now())
-  customersReset Int      @default(0)
-  triggerSource  String   @default("cron")
+  id             String    @id @default(cuid())
+  cycleKey       String    @unique
+  executedAt     DateTime  @default(now())
+  customersReset Int       @default(0)
+  triggerSource  String    @default("cron")
+  undoneAt       DateTime?
+  undoneById     String?
 
   @@map("monthly_reset_logs")
+}
+
+model StatusChangeAudit {
+  id              String               @id @default(cuid())
+  customerId      String
+  customer        Customer             @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  loanNumber      String
+  actionType      String
+  previousPtpDate DateTime?            @db.Date
+  newPtpDate      DateTime?            @db.Date
+  previousStatus  CustomerColourStatus
+  newStatus       CustomerColourStatus
+  changedById     String?
+  changedByName   String?
+  reason          String?              @db.Text
+  source          String               @default("MANUAL")
+  batchId         String?
+  undoneAt        DateTime?
+  undoneById      String?
+  undoneByName    String?
+  revertedLogId   String?
+  createdAt       DateTime             @default(now())
+
+  @@index([customerId, createdAt(sort: Desc)])
+  @@index([batchId])
+  @@map("status_change_audits")
 }
 
 model CustomerAssignment {

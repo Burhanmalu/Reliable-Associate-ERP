@@ -70,7 +70,13 @@ export async function POST(
   try {
     const customer = await prisma.customer.findUnique({
       where: { id },
-      select: { id: true, assignments: { select: { userId: true } } },
+      select: {
+        id: true,
+        loanNumber: true,
+        ptpDate: true,
+        colourStatus: true,
+        assignments: { select: { userId: true } },
+      },
     });
     if (!customer) {
       return NextResponse.json({ error: "Customer not found." }, { status: 404 });
@@ -134,7 +140,23 @@ export async function POST(
         },
       });
 
-      return { payment, updatedCustomer };
+      const audit = await tx.statusChangeAudit.create({
+        data: {
+          customerId: customer.id,
+          loanNumber: customer.loanNumber,
+          actionType: "PAYMENT_ACCEPTED",
+          previousPtpDate: customer.ptpDate,
+          newPtpDate: null,
+          previousStatus: customer.colourStatus,
+          newStatus: "GREEN",
+          changedById: auth.session.userId,
+          changedByName: auth.session.name,
+          reason: parsed.data.notes ? parsed.data.notes.trim() : "Payment accepted",
+          source: "MANUAL",
+        },
+      });
+
+      return { payment, updatedCustomer, audit };
     });
 
     return NextResponse.json(

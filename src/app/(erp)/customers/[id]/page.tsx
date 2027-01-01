@@ -31,6 +31,10 @@ export default async function CustomerProfilePage({
         payments: {
           orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
         },
+        statusAudits: {
+          orderBy: { createdAt: "desc" },
+          take: 50,
+        },
       },
     }),
     prisma.companySetting.findUnique({
@@ -130,6 +134,22 @@ export default async function CustomerProfilePage({
           paymentDate: p.paymentDate.toISOString(),
           notes: p.notes,
           createdAt: p.createdAt.toISOString(),
+        })),
+        statusAudits: customer.statusAudits.map((a) => ({
+          id: a.id,
+          actionType: a.actionType,
+          previousPtpDate: a.previousPtpDate?.toISOString() ?? null,
+          newPtpDate: a.newPtpDate?.toISOString() ?? null,
+          previousStatus: a.previousStatus,
+          newStatus: a.newStatus,
+          changedByName: a.changedByName,
+          reason: a.reason,
+          source: a.source,
+          batchId: a.batchId,
+          undoneAt: a.undoneAt?.toISOString() ?? null,
+          undoneByName: a.undoneByName,
+          revertedLogId: a.revertedLogId,
+          createdAt: a.createdAt.toISOString(),
         })),
       }}
     />

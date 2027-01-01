@@ -19,6 +19,8 @@ import {
   UserCheck,
   X,
   CheckCircle2,
+  RotateCcw,
+  History,
 } from "lucide-react";
 import { formatCurrency, formatDate, getInitials } from "@/lib/format";
 import { ConfirmModal } from "@/components/ConfirmModal";
@@ -69,6 +71,23 @@ interface PaymentRecordItem {
   amount: number;
   paymentDate: string;
   notes: string | null;
+  createdAt: string;
+}
+
+interface StatusAuditItem {
+  id: string;
+  actionType: string;
+  previousPtpDate: string | null;
+  newPtpDate: string | null;
+  previousStatus: ColourStatusType;
+  newStatus: ColourStatusType;
+  changedByName: string | null;
+  reason: string | null;
+  source: string;
+  batchId: string | null;
+  undoneAt: string | null;
+  undoneByName: string | null;
+  revertedLogId: string | null;
   createdAt: string;
 }
 
@@ -128,6 +147,7 @@ interface CustomerProfileData {
   references: ReferenceItem[];
   feedbacks: FeedbackItem[];
   payments: PaymentRecordItem[];
+  statusAudits: StatusAuditItem[];
 }
 
 interface CustomerProfileClientProps {
@@ -141,7 +161,8 @@ type ProfileSectionId =
   | "loan"
   | "payment"
   | "references"
-  | "feedback";
+  | "feedback"
+  | "history";
 
 const PROFILE_SECTIONS: Array<{
   id: ProfileSectionId;
@@ -153,6 +174,7 @@ const PROFILE_SECTIONS: Array<{
   { id: "payment", label: "Payment Information", icon: CreditCard },
   { id: "references", label: "References", icon: Users },
   { id: "feedback", label: "Feedback History", icon: MessageSquarePlus },
+  { id: "history", label: "Status History", icon: History },
 ];
 
 export function CustomerProfileClient({
@@ -166,6 +188,11 @@ export function CustomerProfileClient({
 
   const [feedbacks, setFeedbacks] = useState<FeedbackItem[]>(customer.feedbacks);
   const [payments, setPayments] = useState<PaymentRecordItem[]>(customer.payments || []);
+  const [statusAudits, setStatusAudits] = useState<StatusAuditItem[]>(
+    customer.statusAudits || []
+  );
+  const [undoTarget, setUndoTarget] = useState<StatusAuditItem | null>(null);
+  const [undoing, setUndoing] = useState(false);
   const [colourStatus, setColourStatus] = useState<ColourStatusType>(
     customer.colourStatus || "WHITE"
   );
@@ -221,6 +248,9 @@ export function CustomerProfileClient({
       setPtpDate(data.customer.ptpDate);
       setPtpInput(toPtpInputValue(data.customer.ptpDate));
       setColourStatus(data.customer.colourStatus);
+      if (data.audit) {
+        setStatusAudits((prev) => [data.audit, ...prev]);
+      }
       setToast({
         type: "success",
         text: data.customer.ptpDate
@@ -273,6 +303,46 @@ export function CustomerProfileClient({
       setToast({ type: "error", text: "Network error while recording payment." });
     } finally {
       setSavingPayment(false);
+    }
+  };
+
+  const handleConfirmUndo = async () => {
+    if (!undoTarget) return;
+    setUndoing(true);
+    try {
+      const res = await fetch(
+        `/api/customers/${customer.id}/status-audit/${undoTarget.id}/undo`,
+        { method: "POST" }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        setToast({
+          type: "error",
+          text: data.error || "Unable to undo this change.",
+        });
+        setUndoTarget(null);
+        return;
+      }
+      setPtpDate(data.customer.ptpDate);
+      setPtpInput(toPtpInputValue(data.customer.ptpDate));
+      setColourStatus(data.customer.colourStatus);
+      setStatusAudits((prev) => [
+        data.undoAudit,
+        ...prev.map((item) =>
+          item.id === undoTarget.id
+            ? { ...item, undoneAt: new Date().toISOString() }
+            : item
+        ),
+      ]);
+      setUndoTarget(null);
+      setToast({
+        type: "success",
+        text: "Change reverted successfully and recorded in audit history.",
+      });
+    } catch {
+      setToast({ type: "error", text: "Network error while undoing change." });
+    } finally {
+      setUndoing(false);
     }
   };
 
@@ -1095,6 +1165,106 @@ export function CustomerProfileClient({
           </div>
         </div>
       )}
+
+      {/* SECTION 6 – Status & PTP Audit History */}
+      {activeSection === "history" && (
+        <section className="rounded-xl border border-border-warm bg-white p-5 sm:p-6">
+          <div className="mb-4 flex items-center justify-between gap-2 border-b border-border-warm pb-3">
+            <div className="flex items-center gap-2">
+              <History className="h-4 w-4 text-[#0082C8]" />
+              <h2 className="text-base font-semibold text-[#22354A]">
+                PTP &amp; Colour Status History ({statusAudits.length})
+              </h2>
+            </div>
+          </div>
+
+          {statusAudits.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-border-warm bg-cream/40 px-4 py-8 text-center text-xs text-brown-muted">
+              No PTP or colour status changes recorded yet.
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {statusAudits.map((a) => {
+                const canUndo =
+                  userRole === "ADMIN" &&
+                  !a.undoneAt &&
+                  a.actionType !== "UNDO";
+                return (
+                  <div
+                    key={a.id}
+                    className={`rounded-lg border p-3.5 text-xs ${
+                      a.undoneAt
+                        ? "border-border-warm bg-cream-soft/50 opacity-75"
+                        : "border-border-warm bg-cream/40"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-[#22354A] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                            {a.actionType}
+                          </span>
+                          <span className="rounded border border-border-warm bg-white px-1.5 py-0.5 text-[10px] font-medium text-brown-muted">
+                            {a.source}
+                          </span>
+                          {a.undoneAt && (
+                            <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                              UNDONE
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[#22354A]">
+                          <strong>Status:</strong> {a.previousStatus} →{" "}
+                          <strong>{a.newStatus}</strong>
+                          <span className="mx-2 text-brown-muted">|</span>
+                          <strong>PTP:</strong>{" "}
+                          {formatPtpDDMMYYYY(a.previousPtpDate)} →{" "}
+                          <strong>{formatPtpDDMMYYYY(a.newPtpDate)}</strong>
+                        </div>
+                        {a.reason && (
+                          <div className="text-brown-muted">
+                            Reason: {a.reason}
+                          </div>
+                        )}
+                        <div className="text-[11px] text-brown-muted">
+                          By <strong>{a.changedByName || "System"}</strong> on{" "}
+                          {new Date(a.createdAt).toLocaleString("en-IN")}
+                        </div>
+                      </div>
+
+                      {canUndo && (
+                        <button
+                          type="button"
+                          onClick={() => setUndoTarget(a)}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#E9C2C2] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#9B2C2C] transition hover:bg-[#FDF2F2]"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          Undo
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Undo Status / PTP Confirmation Modal (ADMIN only) */}
+      <ConfirmModal
+        open={Boolean(undoTarget)}
+        title="Confirm Undo Status / PTP Change"
+        description={
+          undoTarget
+            ? `Revert ${undoTarget.actionType}?\n\nStatus will change from ${undoTarget.newStatus} back to ${undoTarget.previousStatus}.\nPTP Date will change from ${formatPtpDDMMYYYY(undoTarget.newPtpDate)} back to ${formatPtpDDMMYYYY(undoTarget.previousPtpDate)}.\n\nPayment history and audit logs will NOT be deleted.`
+            : ""
+        }
+        confirmLabel="Confirm Undo"
+        loading={undoing}
+        onConfirm={() => void handleConfirmUndo()}
+        onCancel={() => setUndoTarget(null)}
+      />
 
       <Toast toast={toast} onClose={() => setToast(null)} />
     </div>

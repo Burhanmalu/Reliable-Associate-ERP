@@ -9,7 +9,7 @@ export default async function SettingsPage() {
   const session = await getVerifiedSession();
   if (!session) redirect("/login");
 
-  const [companySetting, branches, users] = await Promise.all([
+  const [companySetting, branches, users, resetLogs] = await Promise.all([
     prisma.companySetting.upsert({
       where: { id: "default" },
       update: {},
@@ -62,6 +62,12 @@ export default async function SettingsPage() {
           },
         })
       : Promise.resolve([]),
+    session.role === "ADMIN"
+      ? prisma.monthlyResetLog.findMany({
+          orderBy: { executedAt: "desc" },
+          take: 12,
+        })
+      : Promise.resolve([]),
   ]);
 
   return (
@@ -94,6 +100,14 @@ export default async function SettingsPage() {
         isActive: u.isActive,
         createdAt: u.createdAt.toISOString(),
         assignedCustomerCount: u._count.customerAssignments,
+      }))}
+      initialMonthlyResets={resetLogs.map((l) => ({
+        id: l.id,
+        cycleKey: l.cycleKey,
+        executedAt: l.executedAt.toISOString(),
+        customersReset: l.customersReset,
+        triggerSource: l.triggerSource,
+        undoneAt: l.undoneAt?.toISOString() ?? null,
       }))}
     />
   );

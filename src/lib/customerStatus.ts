@@ -95,10 +95,16 @@ export function resolveStatusAfterPtpChange(
   return currentStatus;
 }
 
+export function dateOnlyKey(d: Date | null | undefined): string {
+  if (!d) return "";
+  return d.toISOString().slice(0, 10);
+}
+
 export interface MonthlyResetResult {
   executed: boolean;
   skipped: boolean;
   reason?: string;
+  batchId?: string;
   cycleKey: string;
   customersReset: number;
   executedAt: string;
@@ -106,6 +112,7 @@ export interface MonthlyResetResult {
 
 /**
  * Idempotent monthly reset (GREEN -> WHITE ONLY).
+ * Records a MonthlyResetLog batch AND a permanent StatusChangeAudit row per affected customer.
  * Never modifies RED or WHITE customers, loan amounts, DPD, or payment records.
  */
 export async function runMonthlyGreenToWhiteReset(options?: {
@@ -137,6 +144,7 @@ export async function runMonthlyGreenToWhiteReset(options?: {
       executed: false,
       skipped: true,
       reason: `Monthly reset for cycle ${parts.cycleKey} already executed.`,
+      batchId: existingLog.id,
       cycleKey: parts.cycleKey,
       customersReset: existingLog.customersReset,
       executedAt: existingLog.executedAt.toISOString(),
@@ -144,18 +152,42 @@ export async function runMonthlyGreenToWhiteReset(options?: {
   }
 
   const txResult = await prisma.$transaction(async (tx) => {
-    const updateRes = await tx.customer.updateMany({
+    const greenCustomers = await tx.customer.findMany({
       where: { colourStatus: "GREEN" },
-      data: { colourStatus: "WHITE" },
+      select: { id: true, loanNumber: true, ptpDate: true },
     });
 
     const log = await tx.monthlyResetLog.create({
       data: {
         cycleKey: parts.cycleKey,
-        customersReset: updateRes.count,
+        customersReset: greenCustomers.length,
         triggerSource,
       },
     });
+
+    if (greenCustomers.length > 0) {
+      await tx.customer.updateMany({
+        where: { id: { in: greenCustomers.map((c) => c.id) } },
+        data: { colourStatus: "WHITE" },
+      });
+
+      await tx.statusChangeAudit.createMany({
+        data: greenCustomers.map((c) => ({
+          customerId: c.id,
+          loanNumber: c.loanNumber,
+          actionType: "MONTHLY_RESET",
+          previousPtpDate: c.ptpDate,
+          newPtpDate: c.ptpDate,
+          previousStatus: "GREEN",
+          newStatus: "WHITE",
+          changedById: null,
+          changedByName: "System (Monthly Reset)",
+          reason: `Automatic monthly reset (${parts.cycleKey})`,
+          source: "AUTO",
+          batchId: log.id,
+        })),
+      });
+    }
 
     return log;
   });
@@ -163,8 +195,159 @@ export async function runMonthlyGreenToWhiteReset(options?: {
   return {
     executed: true,
     skipped: false,
+    batchId: txResult.id,
     cycleKey: txResult.cycleKey,
     customersReset: txResult.customersReset,
     executedAt: txResult.executedAt.toISOString(),
   };
+}
+
+export interface BatchUndoResult {
+  batchId: string;
+  cycleKey: string;
+  restoredCount: number;
+  skipped: Array<{
+    customerId: string;
+    loanNumber: string;
+    reason: string;
+  }>;
+}
+
+/**
+ * Safely undoes a monthly reset batch.
+ * Only restores customers that have NOT been subsequently changed.
+ * Preserves all payment records and audit history permanently.
+ */
+export async function undoMonthlyResetBatch(params: {
+  batchId: string;
+  adminId: string;
+  adminName: string;
+}): Promise<BatchUndoResult> {
+  const { batchId, adminId, adminName } = params;
+
+  return prisma.$transaction(async (tx) => {
+    const batch = await tx.monthlyResetLog.findUnique({
+      where: { id: batchId },
+    });
+    if (!batch) {
+      throw new Error("NOT_FOUND: Monthly reset batch not found.");
+    }
+    if (batch.undoneAt) {
+      throw new Error(
+        "ALREADY_UNDONE: This monthly reset batch has already been undone."
+      );
+    }
+
+    const audits = await tx.statusChangeAudit.findMany({
+      where: {
+        batchId,
+        actionType: "MONTHLY_RESET",
+        undoneAt: null,
+      },
+      orderBy: { createdAt: "asc" },
+    });
+
+    const skipped: BatchUndoResult["skipped"] = [];
+    let restoredCount = 0;
+
+    for (const audit of audits) {
+      const customer = await tx.customer.findUnique({
+        where: { id: audit.customerId },
+        select: { id: true, loanNumber: true, colourStatus: true, ptpDate: true },
+      });
+      if (!customer) {
+        skipped.push({
+          customerId: audit.customerId,
+          loanNumber: audit.loanNumber,
+          reason: "Customer record no longer exists.",
+        });
+        continue;
+      }
+
+      // Check for any newer non-undone audit entry after the reset
+      const newerAudit = await tx.statusChangeAudit.findFirst({
+        where: {
+          customerId: audit.customerId,
+          createdAt: { gt: audit.createdAt },
+          undoneAt: null,
+        },
+        select: { id: true, actionType: true },
+      });
+
+      if (newerAudit) {
+        skipped.push({
+          customerId: customer.id,
+          loanNumber: customer.loanNumber,
+          reason: `Customer had a newer change (${newerAudit.actionType}) after the reset.`,
+        });
+        continue;
+      }
+
+      // Optimistic concurrency check: current state must still match the reset output
+      if (
+        customer.colourStatus !== audit.newStatus ||
+        dateOnlyKey(customer.ptpDate) !== dateOnlyKey(audit.newPtpDate)
+      ) {
+        skipped.push({
+          customerId: customer.id,
+          loanNumber: customer.loanNumber,
+          reason: `Customer status/PTP changed since reset (currently ${customer.colourStatus}).`,
+        });
+        continue;
+      }
+
+      const now = new Date();
+      await tx.customer.update({
+        where: { id: customer.id },
+        data: {
+          colourStatus: audit.previousStatus,
+          ptpDate: audit.previousPtpDate,
+        },
+      });
+
+      await tx.statusChangeAudit.update({
+        where: { id: audit.id },
+        data: {
+          undoneAt: now,
+          undoneById: adminId,
+          undoneByName: adminName,
+        },
+      });
+
+      await tx.statusChangeAudit.create({
+        data: {
+          customerId: customer.id,
+          loanNumber: customer.loanNumber,
+          actionType: "UNDO",
+          previousPtpDate: customer.ptpDate,
+          newPtpDate: audit.previousPtpDate,
+          previousStatus: customer.colourStatus,
+          newStatus: audit.previousStatus,
+          changedById: adminId,
+          changedByName: adminName,
+          reason: `Undo monthly reset batch (${batch.cycleKey})`,
+          source: "MANUAL",
+          batchId: batch.id,
+          revertedLogId: audit.id,
+        },
+      });
+
+      restoredCount++;
+    }
+
+    await tx.monthlyResetLog.update({
+      where: { id: batchId },
+      data: {
+        undoneAt: new Date(),
+        undoneById: adminId,
+      },
+    });
+
+    return {
+      batchId: batch.id,
+      cycleKey: batch.cycleKey,
+      restoredCount,
+      skipped,
+    };
+  });
 }

@@ -18,6 +18,7 @@ import {
   Check,
   Download,
   Power,
+  RotateCcw,
 } from "lucide-react";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { Toast, ToastMessage } from "@/components/Toast";
@@ -54,6 +55,15 @@ interface CompanySettingData {
   excelDateFormat: "DD/MM/YYYY" | "YYYY-MM-DD" | "MM/DD/YYYY";
 }
 
+interface MonthlyResetItem {
+  id: string;
+  cycleKey: string;
+  executedAt: string;
+  customersReset: number;
+  triggerSource: string;
+  undoneAt: string | null;
+}
+
 interface SettingsClientProps {
   currentUser: {
     id: string;
@@ -64,6 +74,7 @@ interface SettingsClientProps {
   initialCompany: CompanySettingData;
   initialBranches: BranchItem[];
   initialUsers: UserItem[];
+  initialMonthlyResets?: MonthlyResetItem[];
 }
 
 const inputCls =
@@ -75,6 +86,7 @@ export function SettingsClient({
   initialCompany,
   initialBranches,
   initialUsers,
+  initialMonthlyResets = [],
 }: SettingsClientProps) {
   const router = useRouter();
   const isAdmin = currentUser.role === "ADMIN";
@@ -126,6 +138,55 @@ export function SettingsClient({
   );
   const [deletingUser, setDeletingUser] = useState(false);
   const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
+
+  // Monthly Reset Undo state (Admin only)
+  const [monthlyResets, setMonthlyResets] =
+    useState<MonthlyResetItem[]>(initialMonthlyResets);
+  const [undoResetTarget, setUndoResetTarget] =
+    useState<MonthlyResetItem | null>(null);
+  const [undoingReset, setUndoingReset] = useState(false);
+
+  const handleUndoMonthlyReset = async () => {
+    if (!undoResetTarget) return;
+    setUndoingReset(true);
+    try {
+      const res = await fetch(
+        `/api/settings/monthly-resets/${undoResetTarget.id}/undo`,
+        { method: "POST" }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        setToast({
+          type: "error",
+          text: data.error || "Failed to undo monthly reset.",
+        });
+        return;
+      }
+      setMonthlyResets((prev) =>
+        prev.map((r) =>
+          r.id === undoResetTarget.id
+            ? { ...r, undoneAt: new Date().toISOString() }
+            : r
+        )
+      );
+      const skippedNote =
+        data.skipped && data.skipped.length > 0
+          ? ` ${data.skipped.length} customer(s) skipped due to newer changes.`
+          : "";
+      setToast({
+        type: "success",
+        text: `Monthly reset ${undoResetTarget.cycleKey} undone. Restored ${data.restoredCount} customer(s).${skippedNote}`,
+      });
+      setUndoResetTarget(null);
+    } catch {
+      setToast({
+        type: "error",
+        text: "Network error while undoing monthly reset.",
+      });
+    } finally {
+      setUndoingReset(false);
+    }
+  };
 
   // Profile state
   const [profileName, setProfileName] = useState(currentUser.name);
@@ -923,6 +984,56 @@ export function SettingsClient({
               {savingCompany ? "Saving..." : "Save Excel Settings"}
             </button>
           )}
+
+          {isAdmin && (
+            <div className="border-t border-border-warm pt-5 space-y-3">
+              <h3 className="text-sm font-semibold text-[#22354A]">
+                Monthly Colour Status Resets (GREEN → WHITE)
+              </h3>
+              {monthlyResets.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-border-warm bg-cream/40 px-4 py-4 text-xs text-brown-muted">
+                  No automatic monthly resets have run yet.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {monthlyResets.map((r) => (
+                    <div
+                      key={r.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-warm bg-cream/40 px-3.5 py-2.5 text-xs"
+                    >
+                      <div>
+                        <div className="font-semibold text-[#22354A]">
+                          Cycle {r.cycleKey}{" "}
+                          <span className="ml-1 rounded border border-border-warm bg-white px-1.5 py-0.5 text-[10px] font-medium uppercase text-brown-muted">
+                            {r.triggerSource}
+                          </span>
+                          {r.undoneAt && (
+                            <span className="ml-1 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                              UNDONE
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 text-brown-muted">
+                          {r.customersReset} customer(s) reset on{" "}
+                          {new Date(r.executedAt).toLocaleString("en-IN")}
+                        </div>
+                      </div>
+                      {!r.undoneAt && (
+                        <button
+                          type="button"
+                          onClick={() => setUndoResetTarget(r)}
+                          className="inline-flex items-center gap-1 rounded-md border border-[#E9C2C2] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#9B2C2C] hover:bg-[#FDF2F2]"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          Undo Monthly Reset
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1210,6 +1321,21 @@ export function SettingsClient({
         loading={deletingUser}
         onConfirm={handleDeleteUser}
         onCancel={() => setDeleteUserTarget(null)}
+      />
+
+      <ConfirmModal
+        open={Boolean(undoResetTarget)}
+        title="Undo Monthly Reset"
+        description={
+          undoResetTarget
+            ? `Undo monthly reset cycle ${undoResetTarget.cycleKey}? Only customers that have NOT been changed since the reset will be restored from WHITE back to GREEN. Payment history and audit logs are preserved.`
+            : ""
+        }
+        confirmLabel="Undo Monthly Reset"
+        destructive
+        loading={undoingReset}
+        onConfirm={() => void handleUndoMonthlyReset()}
+        onCancel={() => setUndoResetTarget(null)}
       />
 
       <Toast toast={toast} onClose={() => setToast(null)} />

@@ -10,6 +10,7 @@ import {
 
 const ptpSchema = z.object({
   ptpDate: z.string().trim().nullable().optional().or(z.literal("")),
+  reason: z.string().trim().max(500).optional().or(z.literal("")),
 });
 
 export async function PATCH(
@@ -25,6 +26,8 @@ export async function PATCH(
       where: { id },
       select: {
         id: true,
+        loanNumber: true,
+        ptpDate: true,
         colourStatus: true,
         assignments: { select: { userId: true } },
       },
@@ -70,25 +73,59 @@ export async function PATCH(
       customer.colourStatus
     );
 
-    const updated = await prisma.customer.update({
-      where: { id },
-      data: {
-        ptpDate: nextPtpDate,
-        colourStatus: nextStatus,
-      },
-      select: {
-        id: true,
-        ptpDate: true,
-        colourStatus: true,
-      },
+    const actionType =
+      !customer.ptpDate && nextPtpDate
+        ? "PTP_SET"
+        : customer.ptpDate && !nextPtpDate
+        ? "PTP_CLEARED"
+        : "PTP_CHANGED";
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const row = await tx.customer.update({
+        where: { id },
+        data: {
+          ptpDate: nextPtpDate,
+          colourStatus: nextStatus,
+        },
+        select: {
+          id: true,
+          ptpDate: true,
+          colourStatus: true,
+        },
+      });
+
+      const audit = await tx.statusChangeAudit.create({
+        data: {
+          customerId: customer.id,
+          loanNumber: customer.loanNumber,
+          actionType,
+          previousPtpDate: customer.ptpDate,
+          newPtpDate: nextPtpDate,
+          previousStatus: customer.colourStatus,
+          newStatus: nextStatus,
+          changedById: auth.session.userId,
+          changedByName: auth.session.name,
+          reason: parsed.data.reason ? parsed.data.reason.trim() : null,
+          source: "MANUAL",
+        },
+      });
+
+      return { row, audit };
     });
 
     return NextResponse.json({
       customer: {
-        id: updated.id,
-        ptpDate: updated.ptpDate ? updated.ptpDate.toISOString() : null,
-        ptpDateFormatted: formatPtpDate(updated.ptpDate),
-        colourStatus: updated.colourStatus,
+        id: updated.row.id,
+        ptpDate: updated.row.ptpDate ? updated.row.ptpDate.toISOString() : null,
+        ptpDateFormatted: formatPtpDate(updated.row.ptpDate),
+        colourStatus: updated.row.colourStatus,
+      },
+      audit: {
+        ...updated.audit,
+        previousPtpDate: updated.audit.previousPtpDate?.toISOString() ?? null,
+        newPtpDate: updated.audit.newPtpDate?.toISOString() ?? null,
+        undoneAt: null,
+        createdAt: updated.audit.createdAt.toISOString(),
       },
     });
   } catch (err) {

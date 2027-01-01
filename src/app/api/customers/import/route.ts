@@ -115,17 +115,13 @@ async function runImportJob(jobId: string, analysis: SmartImportAnalysis) {
             updateData.lastPaymentAmount = toDec(parsed.lastPaymentAmount);
           if (parsed.lastPaymentDate)
             updateData.lastPaymentDate = parsed.lastPaymentDate;
-          if (parsed.assignedToUserId) {
-            updateData.assignedTo = {
-              connect: { id: parsed.assignedToUserId },
-            };
-          }
 
           await tx.customer.update({
             where: { id: oldItem.customerId },
             data: updateData,
           });
 
+          // Additive only: NEVER delete or replace existing CustomerAssignment rows on import
           if (parsed.assignedToUserId) {
             await tx.customerAssignment.createMany({
               data: [

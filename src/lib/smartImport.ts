@@ -628,7 +628,10 @@ export async function analyzeSmartImport(
           where: { loanNumber: { in: loanNumbers } },
           include: {
             branch: { select: { branchName: true } },
-            assignedTo: { select: { id: true, name: true } },
+            assignments: {
+              orderBy: { user: { name: "asc" } },
+              select: { user: { select: { id: true, name: true } } },
+            },
             references: { orderBy: { referenceNumber: "asc" } },
             feedbacks: {
               select: { feedback: true, feedbackDate: true },
@@ -832,24 +835,29 @@ let totalNonEmptyRows = 0;
     let assignedToUserId: string | null = null;
     let assignedToName: string | null = null;
     if (assignedToRaw) {
-      const matchedUser = userByKey.get(assignedToRaw.toLowerCase());
-      if (!matchedUser) {
-        const reason = "Invalid Assigned To user";
-        errors.push(
-          makeRowError({
-            row: rowNum,
-            loanNumber,
-            customerName: customerName || existing?.customerName,
-            field: getFieldLabel("assignedTo"),
-            originalValue: getRaw(row, "assignedTo"),
-            reason,
-          })
-        );
-        pushDiagnostic(rowNum, loanNumber, row, "ERROR", reason);
-        continue;
+      if (assignedToRaw.includes(",")) {
+        // Round-trip protection: exported Excel files join multi-user assignments as "Ali, Burhan".
+        // Never fail the row or overwrite existing assignments.
+        warnings.push({
+          row: rowNum,
+          loanNumber,
+          customerName: customerName || existing?.customerName || "—",
+          field: getFieldLabel("assignedTo"),
+          originalValue: assignedToRaw,
+          action: existing ? "PRESERVED" : "NULL",
+          message: existing
+            ? `Assigned To contains multiple names ("${assignedToRaw}"). Existing assignments will be preserved.`
+            : `Assigned To contains multiple names ("${assignedToRaw}"). Assign users manually after import.`,
+        });
+      } else {
+        const matchedUser = userByKey.get(assignedToRaw.toLowerCase());
+        if (!matchedUser) {
+          pushFieldWarning("assignedTo", getRaw(row, "assignedTo"));
+        } else {
+          assignedToUserId = matchedUser.id;
+          assignedToName = matchedUser.name;
+        }
       }
-      assignedToUserId = matchedUser.id;
-      assignedToName = matchedUser.name;
     }
 
     let ref1Mobile = getStr(row, "reference1Mobile");
@@ -998,7 +1006,24 @@ let totalNonEmptyRows = 0;
       cmpNum("totalFinance", "TotalFinanceAmt", existing.totalFinance ? Number(existing.totalFinance) : null, parsed.totalFinance);
       cmpNum("lastPaymentAmount", "LastpayAmount", existing.lastPaymentAmount ? Number(existing.lastPaymentAmount) : null, parsed.lastPaymentAmount);
       cmpDate("lastPaymentDate", "LAST PAY DATE", existing.lastPaymentDate, parsed.lastPaymentDate);
-      cmpStr("assignedTo", "Assigned To", existing.assignedTo?.name ?? null, parsed.assignedToName);
+      const existingAssignedNames = existing.assignments
+        .map((a) => a.user.name)
+        .join(", ");
+      if (parsed.assignedToName) {
+        const alreadyAssigned = existing.assignments.some(
+          (a) => a.user.id === parsed.assignedToUserId
+        );
+        if (!alreadyAssigned) {
+          changes.push({
+            field: "assignedTo",
+            label: "Assigned To (add)",
+            oldValue: existingAssignedNames || "Unassigned",
+            newValue: existingAssignedNames
+              ? `${existingAssignedNames}, ${parsed.assignedToName}`
+              : parsed.assignedToName,
+          });
+        }
+      }
 
       const ref1 = existing.references.find((r) => r.referenceNumber === 1);
       const ref2 = existing.references.find((r) => r.referenceNumber === 2);

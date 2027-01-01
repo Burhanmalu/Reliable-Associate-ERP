@@ -18,8 +18,14 @@ import {
   updateImportJob,
 } from "@/lib/importJobStore";
 import { classifyImportRowException } from "@/lib/importErrorClassifier";
+import { recordStaffActivity } from "@/lib/staffActivity";
 
-async function runImportJob(jobId: string, analysis: SmartImportAnalysis) {
+async function runImportJob(
+  jobId: string,
+  analysis: SmartImportAnalysis,
+  ownerName: string,
+  ownerUserId: string
+) {
   try {
     const branchCache = new Map<string, string>();
     const existingBranches = await prisma.branch.findMany();
@@ -377,6 +383,20 @@ async function runImportJob(jobId: string, analysis: SmartImportAnalysis) {
       true
     );
     await flushImportJob(jobId);
+
+    const finalJobState = await import("@/lib/importJobStore").then((m) =>
+      m.getImportJob(jobId)
+    );
+    if (finalJobState) {
+      await recordStaffActivity({
+        staffUserId: ownerUserId,
+        staffName: ownerName,
+        activityType: "EXCEL_IMPORT",
+        description: `Excel import finished: ${finalJobState.oldUpdated} OLD updated, ${finalJobState.newCreated} NEW created, ${finalJobState.failed} failed`,
+        newValue: `${finalJobState.successful}/${finalJobState.totalRecords} succeeded`,
+        source: "EXCEL_IMPORT",
+      });
+    }
   } catch (err) {
     console.error("Import job fatal error:", err);
     updateImportJob(
@@ -467,7 +487,12 @@ export async function POST(req: NextRequest) {
     });
 
     // Launch real async background processing (does not block HTTP response)
-    void runImportJob(job.jobId, analysis);
+    void runImportJob(
+      job.jobId,
+      analysis,
+      auth.session.name,
+      auth.session.userId
+    );
 
     return NextResponse.json({ job }, { status: 202 });
   } catch (err) {

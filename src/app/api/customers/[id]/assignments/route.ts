@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth";
+import { recordStaffActivity } from "@/lib/staffActivity";
 
 const assignSchema = z.object({
   userIds: z.array(z.string().trim().min(1)).max(100),
@@ -18,7 +19,7 @@ export async function PUT(
   try {
     const customer = await prisma.customer.findUnique({
       where: { id: customerId },
-      select: { id: true },
+      select: { id: true, loanNumber: true, customerName: true },
     });
     if (!customer) {
       return NextResponse.json(
@@ -77,13 +78,33 @@ export async function PUT(
         data: { assignedToUserId: uniqueUserIds[0] ?? null },
       });
 
-      return tx.customerAssignment.findMany({
+      const nextRows = await tx.customerAssignment.findMany({
         where: { customerId },
         orderBy: { user: { name: "asc" } },
         select: {
           user: { select: { id: true, name: true, email: true, role: true } },
         },
       });
+
+      await recordStaffActivity(
+        {
+          staffUserId: auth.session.userId,
+          staffName: auth.session.name,
+          customerId,
+          loanNumber: customer.loanNumber,
+          customerName: customer.customerName,
+          activityType: "ASSIGNMENT_UPDATED",
+          description: "Updated customer staff assignments",
+          newValue:
+            nextRows.length > 0
+              ? nextRows.map((a) => a.user.name).join(", ")
+              : "Unassigned",
+          source: "MANUAL",
+        },
+        tx
+      );
+
+      return nextRows;
     });
 
     return NextResponse.json({

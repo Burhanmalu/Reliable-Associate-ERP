@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/auth";
 import { feedbackSchema } from "@/lib/validation";
+import { recordStaffActivity } from "@/lib/staffActivity";
 
 export async function GET(
   _req: NextRequest,
@@ -47,7 +48,12 @@ export async function POST(
   try {
     const customer = await prisma.customer.findUnique({
       where: { id },
-      select: { id: true, assignments: { select: { userId: true } } },
+      select: {
+        id: true,
+        loanNumber: true,
+        customerName: true,
+        assignments: { select: { userId: true } },
+      },
     });
     if (!customer) {
       return NextResponse.json({ error: "Customer not found." }, { status: 404 });
@@ -71,12 +77,29 @@ export async function POST(
       );
     }
 
-    const entry = await prisma.feedback.create({
-      data: {
-        customerId: id,
-        feedback: parsed.data.feedback,
-        feedbackDate: new Date(parsed.data.feedbackDate),
-      },
+    const entry = await prisma.$transaction(async (tx) => {
+      const created = await tx.feedback.create({
+        data: {
+          customerId: id,
+          feedback: parsed.data.feedback,
+          feedbackDate: new Date(parsed.data.feedbackDate),
+        },
+      });
+      await recordStaffActivity(
+        {
+          staffUserId: auth.session.userId,
+          staffName: auth.session.name,
+          customerId: customer.id,
+          loanNumber: customer.loanNumber,
+          customerName: customer.customerName,
+          activityType: "FEEDBACK_ADDED",
+          description: "Added recovery feedback",
+          newValue: parsed.data.feedback.slice(0, 240),
+          source: "MANUAL",
+        },
+        tx
+      );
+      return created;
     });
 
     return NextResponse.json({ feedback: entry }, { status: 201 });

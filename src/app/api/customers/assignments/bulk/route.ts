@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth";
+import { recordStaffActivity } from "@/lib/staffActivity";
 
 const bulkAssignSchema = z.object({
   customerIds: z.array(z.string().trim().min(1)).min(1).max(500),
@@ -85,6 +86,18 @@ export async function POST(req: NextRequest) {
           },
         });
       }
+
+      await recordStaffActivity(
+        {
+          staffUserId: auth.session.userId,
+          staffName: auth.session.name,
+          activityType: "ASSIGNMENT_UPDATED",
+          description: `Bulk assignment (${mode}) applied to ${customerIds.length} customer(s)`,
+          newValue: `${userIds.length} user(s)`,
+          source: "MANUAL",
+        },
+        tx
+      );
     });
 
     return NextResponse.json({

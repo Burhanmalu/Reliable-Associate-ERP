@@ -21,17 +21,25 @@ export default async function ErpLayout({
     logoUrl: DEFAULT_LOGO_URL,
   };
 
+  let unreadActivityCount = 0;
+
   try {
-    const row = await prisma.companySetting.findUnique({
-      where: { id: "default" },
-      select: { companyName: true, logoUrl: true },
-    });
+    const [row, unread] = await Promise.all([
+      prisma.companySetting.findUnique({
+        where: { id: "default" },
+        select: { companyName: true, logoUrl: true },
+      }),
+      session.role === "ADMIN"
+        ? prisma.staffActivity.count({ where: { isRead: false } })
+        : Promise.resolve(0),
+    ]);
     if (row) {
       company = {
         companyName: row.companyName,
         logoUrl: resolveLogoUrl(row.logoUrl),
       };
     }
+    unreadActivityCount = unread;
   } catch {
     // Keep default branding if DB isn't reachable yet
   }
@@ -44,6 +52,7 @@ export default async function ErpLayout({
         role: session.role,
       }}
       company={company}
+      unreadActivityCount={unreadActivityCount}
     >
       {children}
     </AppShell>

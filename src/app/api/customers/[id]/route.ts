@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin, requireAuth } from "@/lib/auth";
 import { customerSchema } from "@/lib/validation";
 import { deleteUploadedFileByUrl } from "@/lib/storage";
+import { recordStaffActivity } from "@/lib/staffActivity";
 
 export async function GET(
   _req: NextRequest,
@@ -84,6 +85,15 @@ export async function PATCH(
       where: { id },
       select: {
         id: true,
+        loanNumber: true,
+        customerName: true,
+        phoneNumber: true,
+        residenceAddress: true,
+        branchId: true,
+        hub: true,
+        pos: true,
+        dpd: true,
+        emi: true,
         photoUrl: true,
         assignedToUserId: true,
         assignments: { select: { userId: true } },
@@ -290,6 +300,93 @@ export async function PATCH(
         });
       }
 
+      if (existing.phoneNumber !== data.phoneNumber) {
+        await recordStaffActivity(
+          {
+            staffUserId: auth.session.userId,
+            staffName: auth.session.name,
+            customerId: id,
+            loanNumber,
+            customerName: data.customerName,
+            activityType: "MOBILE_UPDATED",
+            description: "Updated customer mobile number",
+            previousValue: existing.phoneNumber,
+            newValue: data.phoneNumber,
+            source: "MANUAL",
+          },
+          tx
+        );
+      } else if (existing.residenceAddress !== data.residenceAddress) {
+        await recordStaffActivity(
+          {
+            staffUserId: auth.session.userId,
+            staffName: auth.session.name,
+            customerId: id,
+            loanNumber,
+            customerName: data.customerName,
+            activityType: "ADDRESS_UPDATED",
+            description: "Updated customer residence address",
+            previousValue: existing.residenceAddress,
+            newValue: data.residenceAddress,
+            source: "MANUAL",
+          },
+          tx
+        );
+      } else if (
+        existing.branchId !== data.branchId ||
+        (existing.hub || "") !== (data.hub || "")
+      ) {
+        await recordStaffActivity(
+          {
+            staffUserId: auth.session.userId,
+            staffName: auth.session.name,
+            customerId: id,
+            loanNumber,
+            customerName: data.customerName,
+            activityType: "BRANCH_HUB_UPDATED",
+            description: "Updated customer branch or hub",
+            previousValue: existing.hub || "—",
+            newValue: data.hub || "—",
+            source: "MANUAL",
+          },
+          tx
+        );
+      } else if (
+        existing.dpd !== data.dpd ||
+        Number(existing.emi) !== Number(data.emi) ||
+        (existing.pos !== null ? Number(existing.pos) : null) !== data.pos
+      ) {
+        await recordStaffActivity(
+          {
+            staffUserId: auth.session.userId,
+            staffName: auth.session.name,
+            customerId: id,
+            loanNumber,
+            customerName: data.customerName,
+            activityType: "LOAN_UPDATED",
+            description: "Updated customer loan information",
+            previousValue: `DPD ${existing.dpd} · EMI ${Number(existing.emi)}`,
+            newValue: `DPD ${data.dpd} · EMI ${Number(data.emi)}`,
+            source: "MANUAL",
+          },
+          tx
+        );
+      } else {
+        await recordStaffActivity(
+          {
+            staffUserId: auth.session.userId,
+            staffName: auth.session.name,
+            customerId: id,
+            loanNumber,
+            customerName: data.customerName,
+            activityType: "CUSTOMER_UPDATED",
+            description: "Updated customer profile details",
+            source: "MANUAL",
+          },
+          tx
+        );
+      }
+
       return tx.customer.findUniqueOrThrow({
         where: { id },
         include: {
@@ -355,27 +452,32 @@ export async function DELETE(
       where: { id },
       select: {
         id: true,
+        loanNumber: true,
+        customerName: true,
         photoUrl: true,
-        assignedToUserId: true,
-        assignments: { select: { userId: true } },
       },
     });
     if (!existing) {
       return NextResponse.json({ error: "Customer not found." }, { status: 404 });
     }
 
-    // Strict backend enforcement: STAFF can only edit explicitly assigned customers
-    if (
-      auth.session.role === "STAFF" &&
-      !existing.assignments.some((a) => a.userId === auth.session.userId)
-    ) {
-      return NextResponse.json(
-        { error: "Forbidden: You do not have permission to edit this customer." },
-        { status: 403 }
+    await prisma.$transaction(async (tx) => {
+      await recordStaffActivity(
+        {
+          staffUserId: auth.session.userId,
+          staffName: auth.session.name,
+          customerId: null,
+          loanNumber: existing.loanNumber,
+          customerName: existing.customerName,
+          activityType: "CUSTOMER_DELETED",
+          description: `Deleted customer ${existing.customerName} (${existing.loanNumber})`,
+          previousValue: `${existing.customerName} · ${existing.loanNumber}`,
+          source: "MANUAL",
+        },
+        tx
       );
-    }
-
-    await prisma.customer.delete({ where: { id } });
+      await tx.customer.delete({ where: { id } });
+    });
     if (existing.photoUrl) {
       await deleteUploadedFileByUrl(existing.photoUrl);
     }

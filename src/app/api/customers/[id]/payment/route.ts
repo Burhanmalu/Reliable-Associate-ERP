@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/auth";
 import { parseDateOnlyUtc } from "@/lib/customerStatus";
+import { recordStaffActivity } from "@/lib/staffActivity";
 
 const paymentSchema = z.object({
   amount: z
@@ -73,6 +74,7 @@ export async function POST(
       select: {
         id: true,
         loanNumber: true,
+        customerName: true,
         ptpDate: true,
         colourStatus: true,
         assignments: { select: { userId: true } },
@@ -155,6 +157,22 @@ export async function POST(
           source: "MANUAL",
         },
       });
+
+      await recordStaffActivity(
+        {
+          staffUserId: auth.session.userId,
+          staffName: auth.session.name,
+          customerId: customer.id,
+          loanNumber: customer.loanNumber,
+          customerName: customer.customerName,
+          activityType: "PAYMENT_RECORDED",
+          description: `Accepted payment of ₹${parsed.data.amount.toLocaleString("en-IN")} (Status: GREEN, PTP cleared)`,
+          previousValue: customer.colourStatus,
+          newValue: `₹${parsed.data.amount.toLocaleString("en-IN")} · GREEN`,
+          source: "MANUAL",
+        },
+        tx
+      );
 
       return { payment, updatedCustomer, audit };
     });

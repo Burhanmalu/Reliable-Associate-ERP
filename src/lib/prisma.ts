@@ -15,6 +15,7 @@ function hasExpectedModels(client: PrismaClient | undefined): client is PrismaCl
     typeof c.paymentRecord === "object" &&
     typeof c.monthlyResetLog === "object" &&
     typeof c.statusChangeAudit === "object" &&
+    typeof c.staffActivity === "object" &&
     typeof c.loginRateLimit === "object" &&
     typeof c.importJob === "object"
   );

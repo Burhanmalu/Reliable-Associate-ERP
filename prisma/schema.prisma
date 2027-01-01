@@ -115,6 +115,7 @@ model Customer {
   assignments       CustomerAssignment[]
   payments          PaymentRecord[]
   statusAudits      StatusChangeAudit[]
+  staffActivities   StaffActivity[]
 
   @@index([customerName])
   @@index([loanNumber])
@@ -181,6 +182,30 @@ model StatusChangeAudit {
   @@index([customerId, createdAt(sort: Desc)])
   @@index([batchId])
   @@map("status_change_audits")
+}
+
+model StaffActivity {
+  id            String    @id @default(cuid())
+  staffUserId   String?
+  staffName     String
+  customerId    String?
+  customer      Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  loanNumber    String?
+  customerName  String?
+  activityType  String
+  description   String    @db.Text
+  previousValue String?   @db.Text
+  newValue      String?   @db.Text
+  source        String    @default("MANUAL") // "MANUAL" | "EXCEL_IMPORT" | "AUTOMATED_SYSTEM"
+  isRead        Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+
+  @@index([createdAt(sort: Desc)])
+  @@index([staffUserId, createdAt(sort: Desc)])
+  @@index([customerId, createdAt(sort: Desc)])
+  @@index([activityType])
+  @@index([isRead])
+  @@map("staff_activities")
 }
 
 model CustomerAssignment {

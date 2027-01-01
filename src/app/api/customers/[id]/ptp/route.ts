@@ -7,6 +7,7 @@ import {
   parseDateOnlyUtc,
   resolveStatusAfterPtpChange,
 } from "@/lib/customerStatus";
+import { recordStaffActivity } from "@/lib/staffActivity";
 
 const ptpSchema = z.object({
   ptpDate: z.string().trim().nullable().optional().or(z.literal("")),
@@ -27,6 +28,7 @@ export async function PATCH(
       select: {
         id: true,
         loanNumber: true,
+        customerName: true,
         ptpDate: true,
         colourStatus: true,
         assignments: { select: { userId: true } },
@@ -109,6 +111,24 @@ export async function PATCH(
           source: "MANUAL",
         },
       });
+
+      await recordStaffActivity(
+        {
+          staffUserId: auth.session.userId,
+          staffName: auth.session.name,
+          customerId: customer.id,
+          loanNumber: customer.loanNumber,
+          customerName: customer.customerName,
+          activityType: "PTP_UPDATED",
+          description: nextPtpDate
+            ? `PTP date updated to ${formatPtpDate(nextPtpDate)} (Status: ${nextStatus})`
+            : `PTP date cleared (Status: ${nextStatus})`,
+          previousValue: `${formatPtpDate(customer.ptpDate)} (${customer.colourStatus})`,
+          newValue: `${formatPtpDate(nextPtpDate)} (${nextStatus})`,
+          source: "MANUAL",
+        },
+        tx
+      );
 
       return { row, audit };
     });

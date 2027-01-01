@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Users, Settings, LogOut, Menu, X } from "lucide-react";
+import { Users, Settings, LogOut, Menu, X, Activity } from "lucide-react";
 import { DEFAULT_LOGO_URL, resolveLogoUrl } from "@/lib/branding";
 
 interface AppShellProps {
@@ -17,14 +17,21 @@ interface AppShellProps {
     companyName: string;
     logoUrl: string | null;
   };
+  unreadActivityCount?: number;
 }
 
 const NAV_ITEMS = [
-  { href: "/customers", label: "Customers", icon: Users },
-  { href: "/settings", label: "Settings", icon: Settings },
+  { href: "/customers", label: "Customers", icon: Users, adminOnly: false },
+  { href: "/staff-activity", label: "Staff Activity", icon: Activity, adminOnly: true },
+  { href: "/settings", label: "Settings", icon: Settings, adminOnly: false },
 ] as const;
 
-export function AppShell({ children, user, company }: AppShellProps) {
+export function AppShell({
+  children,
+  user,
+  company,
+  unreadActivityCount = 0,
+}: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -85,31 +92,42 @@ export function AppShell({ children, user, company }: AppShellProps) {
         </div>
       </div>
 
-      {/* Navigation — Strictly TWO main modules */}
+      {/* Navigation */}
       <nav className="flex-1 space-y-1.5 px-3 py-5" aria-label="Main navigation">
-        {NAV_ITEMS.map((item) => {
-          const active = isActive(item.href);
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              onClick={() => setMobileOpen(false)}
-              className={`flex items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-medium transition ${
-                active
-                  ? "bg-[#0082C8] text-white shadow-xs"
-                  : "text-[#DCE6F1] hover:bg-white/10 hover:text-white"
-              }`}
-            >
-              <Icon
-                className={`h-[18px] w-[18px] ${
-                  active ? "text-white" : "text-[#94A9C0]"
+        {NAV_ITEMS.filter((item) => !item.adminOnly || user.role === "ADMIN").map(
+          (item) => {
+            const active = isActive(item.href);
+            const Icon = item.icon;
+            const showBadge =
+              item.href === "/staff-activity" && unreadActivityCount > 0;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={() => setMobileOpen(false)}
+                className={`flex items-center justify-between gap-2 rounded-lg px-3.5 py-2.5 text-sm font-medium transition ${
+                  active
+                    ? "bg-[#0082C8] text-white shadow-xs"
+                    : "text-[#DCE6F1] hover:bg-white/10 hover:text-white"
                 }`}
-              />
-              <span>{item.label}</span>
-            </Link>
-          );
-        })}
+              >
+                <span className="flex items-center gap-3">
+                  <Icon
+                    className={`h-[18px] w-[18px] ${
+                      active ? "text-white" : "text-[#94A9C0]"
+                    }`}
+                  />
+                  <span>{item.label}</span>
+                </span>
+                {showBadge && (
+                  <span className="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums">
+                    {unreadActivityCount > 99 ? "99+" : unreadActivityCount}
+                  </span>
+                )}
+              </Link>
+            );
+          }
+        )}
       </nav>
 
       {/* Signed-in user & logout */}

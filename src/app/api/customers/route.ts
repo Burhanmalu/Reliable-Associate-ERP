@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/auth";
 import { customerSchema } from "@/lib/validation";
 import { parseDateOnlyUtc } from "@/lib/customerStatus";
+import { recordStaffActivity } from "@/lib/staffActivity";
 
 const ALLOWED_PAGE_SIZES = new Set([10, 25, 50, 100]);
 
@@ -182,7 +183,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const parsed = customerSchema.safeParse(body);
     if (!parsed.success) {
-      return NextResponse.json(
+    return NextResponse.json(
         {
           error: parsed.error.issues[0]?.message || "Invalid customer details.",
           issues: parsed.error.issues,
@@ -199,7 +200,7 @@ export async function POST(req: NextRequest) {
       select: { id: true },
     });
     if (existingLoan) {
-      return NextResponse.json(
+    return NextResponse.json(
         { error: `Loan number "${loanNumber}" already exists.` },
         { status: 409 }
       );
@@ -210,7 +211,7 @@ export async function POST(req: NextRequest) {
       select: { id: true },
     });
     if (!branch) {
-      return NextResponse.json(
+    return NextResponse.json(
         { error: "Selected branch does not exist." },
         { status: 400 }
       );
@@ -229,7 +230,7 @@ export async function POST(req: NextRequest) {
         select: { id: true },
       });
       if (!assignedUser) {
-        return NextResponse.json(
+    return NextResponse.json(
           { error: "Selected assigned user does not exist." },
           { status: 400 }
         );
@@ -244,7 +245,7 @@ export async function POST(req: NextRequest) {
 
     if (data.reference1Name || data.reference1Mobile) {
       if (!data.reference1Name || !data.reference1Mobile) {
-        return NextResponse.json(
+    return NextResponse.json(
           { error: "Provide both Reference 1 Name and Mobile Number." },
           { status: 400 }
         );
@@ -258,7 +259,7 @@ export async function POST(req: NextRequest) {
 
     if (data.reference2Name || data.reference2Mobile) {
       if (!data.reference2Name || !data.reference2Mobile) {
-        return NextResponse.json(
+    return NextResponse.json(
           { error: "Provide both Reference 2 Name and Mobile Number." },
           { status: 400 }
         );
@@ -349,6 +350,18 @@ export async function POST(req: NextRequest) {
         references: { orderBy: { referenceNumber: "asc" } },
         feedbacks: { orderBy: [{ feedbackDate: "desc" }, { createdAt: "desc" }] },
       },
+    });
+
+        await recordStaffActivity({
+      staffUserId: auth.session.userId,
+      staffName: auth.session.name,
+      customerId: customer.id,
+      loanNumber: customer.loanNumber,
+      customerName: customer.customerName,
+      activityType: "CUSTOMER_CREATED",
+      description: `Created customer ${customer.customerName} (${customer.loanNumber})`,
+      newValue: `${customer.customerName} · ${customer.phoneNumber}`,
+      source: "MANUAL",
     });
 
     return NextResponse.json(

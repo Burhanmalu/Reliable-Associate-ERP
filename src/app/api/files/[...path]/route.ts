@@ -52,6 +52,27 @@ export async function GET(
           { status: 403 }
         );
       }
+    } else if (folder === "profiles") {
+      const photoUrl = `/api/files/profiles/${fileName}`;
+      const profileOwner = await prisma.user.findFirst({
+        where: { photoUrl },
+        select: { id: true },
+      });
+      if (!profileOwner) {
+        return NextResponse.json(
+          { error: "Profile photo not found." },
+          { status: 404 }
+        );
+      }
+      if (
+        auth.session.role !== "ADMIN" &&
+        profileOwner.id !== auth.session.userId
+      ) {
+        return NextResponse.json(
+          { error: "Forbidden: You do not have access to this profile photo." },
+          { status: 403 }
+        );
+      }
     }
   }
 

@@ -10,6 +10,8 @@ const userSelect = {
   email: true,
   role: true,
   isActive: true,
+  photoUrl: true,
+  mobileNumber: true,
   createdAt: true,
   _count: {
     select: { customerAssignments: true },
@@ -22,6 +24,8 @@ function formatUserResponse(u: {
   email: string;
   role: "ADMIN" | "STAFF";
   isActive: boolean;
+  photoUrl: string | null;
+  mobileNumber: string | null;
   createdAt: Date;
   _count: { customerAssignments: number };
 }) {
@@ -31,9 +35,95 @@ function formatUserResponse(u: {
     email: u.email,
     role: u.role,
     isActive: u.isActive,
+    photoUrl: u.photoUrl,
+    mobileNumber: u.mobileNumber,
     createdAt: u.createdAt,
     assignedCustomerCount: u._count.customerAssignments,
   };
+}
+
+export async function GET(
+  _req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireAdmin();
+  if (auth.error) return auth.error;
+
+  const { id } = await context.params;
+  const user = await prisma.user.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      role: true,
+      isActive: true,
+      photoUrl: true,
+      mobileNumber: true,
+      alternateMobileNumber: true,
+      address: true,
+      city: true,
+      state: true,
+      pinCode: true,
+      dateOfBirth: true,
+      gender: true,
+      emergencyContactName: true,
+      emergencyContactNumber: true,
+      createdAt: true,
+      customerAssignments: {
+        orderBy: { createdAt: "desc" },
+        take: 100,
+        select: {
+          customer: {
+            select: {
+              id: true,
+              loanNumber: true,
+              customerName: true,
+              colourStatus: true,
+              branch: { select: { branchName: true } },
+            },
+          },
+        },
+      },
+      _count: {
+        select: { customerAssignments: true },
+      },
+    },
+  });
+
+  if (!user) {
+    return NextResponse.json({ error: "User not found." }, { status: 404 });
+  }
+
+  return NextResponse.json({
+    profile: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      isActive: user.isActive,
+      photoUrl: user.photoUrl,
+      mobileNumber: user.mobileNumber,
+      alternateMobileNumber: user.alternateMobileNumber,
+      address: user.address,
+      city: user.city,
+      state: user.state,
+      pinCode: user.pinCode,
+      dateOfBirth: user.dateOfBirth ? user.dateOfBirth.toISOString().slice(0, 10) : null,
+      gender: user.gender,
+      emergencyContactName: user.emergencyContactName,
+      emergencyContactNumber: user.emergencyContactNumber,
+      createdAt: user.createdAt.toISOString(),
+      assignedCustomerCount: user._count.customerAssignments,
+      assignedCustomers: user.customerAssignments.map((a) => ({
+        id: a.customer.id,
+        loanNumber: a.customer.loanNumber,
+        customerName: a.customer.customerName,
+        branchName: a.customer.branch.branchName,
+        colourStatus: a.customer.colourStatus,
+      })),
+    },
+  });
 }
 
 export async function PATCH(

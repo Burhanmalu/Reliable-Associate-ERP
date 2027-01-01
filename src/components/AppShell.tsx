@@ -3,8 +3,9 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Users, Settings, LogOut, Menu, X, Activity } from "lucide-react";
+import { Users, Settings, LogOut, Menu, X, Activity, UserCircle, Lock } from "lucide-react";
 import { DEFAULT_LOGO_URL, resolveLogoUrl } from "@/lib/branding";
+import { getInitials } from "@/lib/format";
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -12,6 +13,7 @@ interface AppShellProps {
     name: string;
     email: string;
     role: "ADMIN" | "STAFF";
+    photoUrl?: string | null;
   };
   company: {
     companyName: string;
@@ -130,17 +132,52 @@ export function AppShell({
         )}
       </nav>
 
-      {/* Signed-in user & logout */}
-      <div className="border-t border-white/10 p-3.5">
-        <div className="mb-2.5 rounded-lg bg-white/10 px-3 py-2.5 border border-white/10">
-          <div className="truncate text-sm font-semibold text-white">
-            {user.name}
+      {/* Signed-in user & account actions */}
+      <div className="border-t border-white/10 p-3.5 space-y-2">
+        <div className="rounded-lg bg-white/10 px-3 py-2.5 border border-white/10">
+          <div className="flex items-center gap-2.5">
+            {user.photoUrl ? (
+              <img
+                src={user.photoUrl}
+                alt={user.name}
+                className="h-9 w-9 shrink-0 rounded-full border border-white/25 object-cover"
+              />
+            ) : (
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0082C8] text-xs font-bold text-white">
+                {getInitials(user.name)}
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-semibold text-white">
+                {user.name}
+              </div>
+              <div className="truncate text-[11px] text-[#CBD5E1]">{user.email}</div>
+            </div>
           </div>
-          <div className="truncate text-xs text-[#CBD5E1]">{user.email}</div>
-          <div className="mt-1.5 inline-flex items-center rounded-full bg-[#0082C8] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
+          <div className="mt-2 inline-flex items-center rounded-full bg-[#0082C8] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
             {user.role}
           </div>
         </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <Link
+            href="/settings?tab=profile"
+            onClick={() => setMobileOpen(false)}
+            className="flex items-center justify-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2 py-1.5 text-[11px] font-medium text-[#DCE6F1] transition hover:bg-white/15 hover:text-white"
+          >
+            <UserCircle className="h-3.5 w-3.5" />
+            <span>My Profile</span>
+          </Link>
+          <Link
+            href="/settings?tab=password"
+            onClick={() => setMobileOpen(false)}
+            className="flex items-center justify-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2 py-1.5 text-[11px] font-medium text-[#DCE6F1] transition hover:bg-white/15 hover:text-white"
+          >
+            <Lock className="h-3.5 w-3.5" />
+            <span>Password</span>
+          </Link>
+        </div>
+
         <button
           type="button"
           onClick={handleLogout}

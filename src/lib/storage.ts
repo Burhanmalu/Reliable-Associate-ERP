@@ -5,7 +5,7 @@ import crypto from "crypto";
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 const MAX_IMAGE_DIMENSION = 4096; // 4096 x 4096 px max
 
-export type UploadFolder = "customers" | "branding";
+export type UploadFolder = "customers" | "branding" | "profiles";
 
 export interface DetectedImageInfo {
   format: "jpeg" | "png" | "webp";
@@ -218,7 +218,9 @@ export async function saveUploadedImage(
 export function resolveSafeUploadPath(segments: string[]): string | null {
   if (segments.length !== 2) return null;
   const [folder, fileName] = segments;
-  if (folder !== "customers" && folder !== "branding") return null;
+  if (folder !== "customers" && folder !== "branding" && folder !== "profiles") {
+    return null;
+  }
   if (!/^[a-zA-Z0-9._-]+$/.test(fileName)) return null;
 
   const root = getUploadRoot();

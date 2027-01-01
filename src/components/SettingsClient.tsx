@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Building2,
   GitBranch,
@@ -19,10 +20,14 @@ import {
   Download,
   Power,
   RotateCcw,
+  Eye,
+  EyeOff,
+  Camera,
 } from "lucide-react";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { Toast, ToastMessage } from "@/components/Toast";
 import { resolveLogoUrl } from "@/lib/branding";
+import { getInitials } from "@/lib/format";
 
 type SettingsTab =
   | "company"
@@ -44,8 +49,38 @@ interface UserItem {
   email: string;
   role: "ADMIN" | "STAFF";
   isActive: boolean;
+  photoUrl?: string | null;
+  mobileNumber?: string | null;
   createdAt: string;
   assignedCustomerCount: number;
+}
+
+interface StaffProfileDetail {
+  id: string;
+  name: string;
+  email: string;
+  role: "ADMIN" | "STAFF";
+  isActive: boolean;
+  photoUrl: string | null;
+  mobileNumber: string | null;
+  alternateMobileNumber: string | null;
+  address: string | null;
+  city: string | null;
+  state: string | null;
+  pinCode: string | null;
+  dateOfBirth: string | null;
+  gender: string | null;
+  emergencyContactName: string | null;
+  emergencyContactNumber: string | null;
+  createdAt: string;
+  assignedCustomerCount: number;
+  assignedCustomers: Array<{
+    id: string;
+    loanNumber: string;
+    customerName: string;
+    branchName: string;
+    colourStatus: string;
+  }>;
 }
 
 interface CompanySettingData {
@@ -70,6 +105,17 @@ interface SettingsClientProps {
     name: string;
     email: string;
     role: "ADMIN" | "STAFF";
+    photoUrl?: string | null;
+    mobileNumber?: string;
+    alternateMobileNumber?: string;
+    address?: string;
+    city?: string;
+    state?: string;
+    pinCode?: string;
+    dateOfBirth?: string;
+    gender?: string;
+    emergencyContactName?: string;
+    emergencyContactNumber?: string;
   };
   initialCompany: CompanySettingData;
   initialBranches: BranchItem[];
@@ -89,10 +135,19 @@ export function SettingsClient({
   initialMonthlyResets = [],
 }: SettingsClientProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const isAdmin = currentUser.role === "ADMIN";
-  const [activeTab, setActiveTab] = useState<SettingsTab>(
-    isAdmin ? "company" : "profile"
-  );
+  const requestedTab = searchParams.get("tab") as SettingsTab | null;
+  const allowedTabs: SettingsTab[] = isAdmin
+    ? ["company", "branches", "users", "excel", "password", "profile"]
+    : ["password", "profile"];
+  const initialTab: SettingsTab =
+    requestedTab && allowedTabs.includes(requestedTab)
+      ? requestedTab
+      : isAdmin
+      ? "company"
+      : "profile";
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   // Company & Excel state
@@ -191,12 +246,47 @@ export function SettingsClient({
   // Profile state
   const [profileName, setProfileName] = useState(currentUser.name);
   const [profileEmail, setProfileEmail] = useState(currentUser.email);
+  const [profilePhotoUrl, setProfilePhotoUrl] = useState<string | null>(
+    currentUser.photoUrl ?? null
+  );
+  const [profileMobile, setProfileMobile] = useState(
+    currentUser.mobileNumber ?? ""
+  );
+  const [profileAltMobile, setProfileAltMobile] = useState(
+    currentUser.alternateMobileNumber ?? ""
+  );
+  const [profileAddress, setProfileAddress] = useState(
+    currentUser.address ?? ""
+  );
+  const [profileCity, setProfileCity] = useState(currentUser.city ?? "");
+  const [profileState, setProfileState] = useState(currentUser.state ?? "");
+  const [profilePinCode, setProfilePinCode] = useState(
+    currentUser.pinCode ?? ""
+  );
+  const [profileDob, setProfileDob] = useState(currentUser.dateOfBirth ?? "");
+  const [profileGender, setProfileGender] = useState(currentUser.gender ?? "");
+  const [profileEmergencyName, setProfileEmergencyName] = useState(
+    currentUser.emergencyContactName ?? ""
+  );
+  const [profileEmergencyNumber, setProfileEmergencyNumber] = useState(
+    currentUser.emergencyContactNumber ?? ""
+  );
+  const [uploadingProfilePhoto, setUploadingProfilePhoto] = useState(false);
+  const profilePhotoInputRef = useRef<HTMLInputElement>(null);
   const [savingProfile, setSavingProfile] = useState(false);
+
+  // ADMIN View Staff Profile modal state
+  const [viewProfileTarget, setViewProfileTarget] =
+    useState<StaffProfileDetail | null>(null);
+  const [loadingViewProfile, setLoadingViewProfile] = useState(false);
 
   // Password state
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [showCurrentPwd, setShowCurrentPwd] = useState(false);
+  const [showNewPwd, setShowNewPwd] = useState(false);
+  const [showConfirmPwd, setShowConfirmPwd] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
 
   const tabs: Array<{
@@ -490,6 +580,61 @@ export function SettingsClient({
     }
   };
 
+  const handleViewStaffProfile = async (userId: string) => {
+    setLoadingViewProfile(true);
+    try {
+      const res = await fetch(`/api/users/${userId}`);
+      const data = await res.json();
+      if (!res.ok) {
+        setToast({
+          type: "error",
+          text: data.error || "Failed to load staff profile.",
+        });
+        return;
+      }
+      setViewProfileTarget(data.profile);
+    } catch {
+      setToast({
+        type: "error",
+        text: "Network error while loading staff profile.",
+      });
+    } finally {
+      setLoadingViewProfile(false);
+    }
+  };
+
+  const handleProfilePhotoUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingProfilePhoto(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("folder", "profiles");
+      const res = await fetch("/api/upload", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) {
+        setToast({
+          type: "error",
+          text: data.error || "Failed to upload profile photo.",
+        });
+        return;
+      }
+      setProfilePhotoUrl(data.url);
+      setToast({
+        type: "success",
+        text: "Photo uploaded. Click Save Profile to apply.",
+      });
+    } catch {
+      setToast({ type: "error", text: "Network error while uploading photo." });
+    } finally {
+      setUploadingProfilePhoto(false);
+      if (profilePhotoInputRef.current) profilePhotoInputRef.current.value = "";
+    }
+  };
+
   const handleProfileSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingProfile(true);
@@ -497,7 +642,21 @@ export function SettingsClient({
       const res = await fetch("/api/auth/me", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: profileName, email: profileEmail }),
+        body: JSON.stringify({
+          name: profileName,
+          email: isAdmin ? profileEmail : undefined,
+          photoUrl: profilePhotoUrl,
+          mobileNumber: profileMobile,
+          alternateMobileNumber: profileAltMobile,
+          address: profileAddress,
+          city: profileCity,
+          state: profileState,
+          pinCode: profilePinCode,
+          dateOfBirth: profileDob,
+          gender: profileGender,
+          emergencyContactName: profileEmergencyName,
+          emergencyContactNumber: profileEmergencyNumber,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -540,7 +699,16 @@ export function SettingsClient({
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      setToast({ type: "success", text: "Password updated successfully." });
+      setToast({
+        type: "success",
+        text: data.message || "Password updated. Redirecting to login...",
+      });
+      if (data.requireRelogin) {
+        setTimeout(() => {
+          router.push("/login");
+          router.refresh();
+        }, 1200);
+      }
     } catch {
       setToast({
         type: "error",
@@ -842,18 +1010,31 @@ export function SettingsClient({
                     }`}
                   >
                     <td className="px-4 py-3 font-medium text-brown">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span>{u.name}</span>
-                        {u.id === currentUser.id && (
-                          <span className="text-xs text-brown-muted">
-                            (You)
-                          </span>
+                      <div className="flex items-center gap-2.5">
+                        {u.photoUrl ? (
+                          <img
+                            src={u.photoUrl}
+                            alt={u.name}
+                            className="h-8 w-8 shrink-0 rounded-full border border-border-warm object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#22354A] text-[10px] font-bold text-white">
+                            {getInitials(u.name)}
+                          </div>
                         )}
-                        {!u.isActive && (
-                          <span className="rounded-full border border-[#E9C2C2] bg-[#FDF2F2] px-2 py-0.5 text-[10px] font-semibold uppercase text-[#9B2C2C]">
-                            Inactive
-                          </span>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>{u.name}</span>
+                          {u.id === currentUser.id && (
+                            <span className="text-xs text-brown-muted">
+                              (You)
+                            </span>
+                          )}
+                          {!u.isActive && (
+                            <span className="rounded-full border border-[#E9C2C2] bg-[#FDF2F2] px-2 py-0.5 text-[10px] font-semibold uppercase text-[#9B2C2C]">
+                              Inactive
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </td>
                     <td className="px-4 py-3 text-brown-muted">{u.email}</td>
@@ -873,6 +1054,15 @@ export function SettingsClient({
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={loadingViewProfile}
+                          onClick={() => void handleViewStaffProfile(u.id)}
+                          className="rounded-lg p-1.5 text-[#0082C8] hover:bg-olive-soft"
+                          title="View Staff Profile"
+                        >
+                          <Eye className="h-4 w-4" />
+                        </button>
                         {u.id !== currentUser.id && (
                           <button
                             type="button"
@@ -1044,46 +1234,116 @@ export function SettingsClient({
           className="max-w-lg rounded-xl border border-border-warm bg-surface p-6 space-y-4"
         >
           <h2 className="text-base font-semibold text-brown">Change Password</h2>
+          <p className="text-xs text-brown-muted">
+            After changing your password, existing sessions will be signed out
+            and you will be asked to sign in again.
+          </p>
           <div>
             <label htmlFor="currentPassword" className={labelCls}>
               Current Password
             </label>
-            <input
-              id="currentPassword"
-              type="password"
-              required
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              className={inputCls}
-            />
+            <div className="relative">
+              <input
+                id="currentPassword"
+                type={showCurrentPwd ? "text" : "password"}
+                required
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                className={`${inputCls} pr-10`}
+              />
+              <button
+                type="button"
+                onClick={() => setShowCurrentPwd((p) => !p)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-brown-muted hover:text-brown"
+                aria-label="Toggle current password visibility"
+              >
+                {showCurrentPwd ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
+            </div>
           </div>
           <div>
             <label htmlFor="newPassword" className={labelCls}>
               New Password (minimum 8 characters)
             </label>
-            <input
-              id="newPassword"
-              type="password"
-              minLength={8}
-              required
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className={inputCls}
-            />
+            <div className="relative">
+              <input
+                id="newPassword"
+                type={showNewPwd ? "text" : "password"}
+                minLength={8}
+                required
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className={`${inputCls} pr-10`}
+              />
+              <button
+                type="button"
+                onClick={() => setShowNewPwd((p) => !p)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-brown-muted hover:text-brown"
+                aria-label="Toggle new password visibility"
+              >
+                {showNewPwd ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+            {newPassword && (
+              <div className="mt-1.5 text-[11px] font-medium">
+                Strength:{" "}
+                <span
+                  className={
+                    newPassword.length >= 12 &&
+                    /[A-Z]/.test(newPassword) &&
+                    /\d/.test(newPassword)
+                      ? "text-emerald-700"
+                      : newPassword.length >= 8
+                      ? "text-amber-700"
+                      : "text-red-700"
+                  }
+                >
+                  {newPassword.length >= 12 &&
+                  /[A-Z]/.test(newPassword) &&
+                  /\d/.test(newPassword)
+                    ? "Strong"
+                    : newPassword.length >= 8
+                    ? "Good (add uppercase, numbers & 12+ chars for Strong)"
+                    : "Too short (min 8 characters)"}
+                </span>
+              </div>
+            )}
           </div>
           <div>
             <label htmlFor="confirmPassword" className={labelCls}>
               Confirm New Password
             </label>
-            <input
-              id="confirmPassword"
-              type="password"
-              minLength={8}
-              required
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              className={inputCls}
-            />
+            <div className="relative">
+              <input
+                id="confirmPassword"
+                type={showConfirmPwd ? "text" : "password"}
+                minLength={8}
+                required
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                className={`${inputCls} pr-10`}
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirmPwd((p) => !p)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-brown-muted hover:text-brown"
+                aria-label="Toggle confirm password visibility"
+              >
+                {showConfirmPwd ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
+            </div>
           </div>
           <button
             type="submit"
@@ -1096,47 +1356,216 @@ export function SettingsClient({
         </form>
       )}
 
-      {/* Account / Profile */}
+      {/* My Profile */}
       {activeTab === "profile" && (
         <form
           onSubmit={handleProfileSave}
-          className="max-w-lg rounded-xl border border-border-warm bg-surface p-6 space-y-4"
+          className="max-w-3xl rounded-xl border border-border-warm bg-surface p-6 space-y-5"
         >
-          <h2 className="text-base font-semibold text-brown">
-            Account / Profile Settings
-          </h2>
-          <div>
-            <label htmlFor="profileName" className={labelCls}>
-              Full Name
-            </label>
-            <input
-              id="profileName"
-              type="text"
-              required
-              value={profileName}
-              onChange={(e) => setProfileName(e.target.value)}
-              className={inputCls}
-            />
-          </div>
-          <div>
-            <label htmlFor="profileEmail" className={labelCls}>
-              Email Address
-            </label>
-            <input
-              id="profileEmail"
-              type="email"
-              required
-              value={profileEmail}
-              onChange={(e) => setProfileEmail(e.target.value)}
-              className={inputCls}
-            />
-          </div>
-          <div>
-            <div className={labelCls}>Assigned Role</div>
-            <div className="inline-flex rounded-full border border-olive-border bg-olive-soft px-3 py-1 text-xs font-semibold uppercase text-olive">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-warm pb-3">
+            <h2 className="text-base font-semibold text-brown">My Profile</h2>
+            <span className="inline-flex rounded-full border border-olive-border bg-olive-soft px-3 py-0.5 text-xs font-semibold uppercase text-olive">
               {currentUser.role}
+            </span>
+          </div>
+
+          {/* Profile Photo */}
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border border-border-warm bg-[#22354A] text-xl font-bold text-white">
+              {profilePhotoUrl ? (
+                <img
+                  src={profilePhotoUrl}
+                  alt={profileName}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                getInitials(profileName)
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={profilePhotoInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handleProfilePhotoUpload}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={uploadingProfilePhoto}
+                onClick={() => profilePhotoInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-border-warm bg-white px-3.5 py-2 text-xs font-medium text-brown hover:bg-cream-soft disabled:opacity-60"
+              >
+                <Camera className="h-3.5 w-3.5 text-[#0082C8]" />
+                {uploadingProfilePhoto ? "Uploading..." : "Upload Photo"}
+              </button>
+              {profilePhotoUrl && (
+                <button
+                  type="button"
+                  onClick={() => setProfilePhotoUrl(null)}
+                  className="rounded-lg border border-[#E9C2C2] bg-[#FDF2F2] px-3 py-2 text-xs font-medium text-[#9B2C2C] hover:bg-[#F9E1E1]"
+                >
+                  Remove Photo
+                </button>
+              )}
             </div>
           </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="profileName" className={labelCls}>
+                Full Name <span className="text-[#9B2C2C]">*</span>
+              </label>
+              <input
+                id="profileName"
+                type="text"
+                required
+                value={profileName}
+                onChange={(e) => setProfileName(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+            <div>
+              <label htmlFor="profileEmail" className={labelCls}>
+                Email Address {isAdmin ? "" : "(Read-only)"}
+              </label>
+              <input
+                id="profileEmail"
+                type="email"
+                disabled={!isAdmin}
+                required={isAdmin}
+                value={profileEmail}
+                onChange={(e) => setProfileEmail(e.target.value)}
+                className={`${inputCls} disabled:bg-cream-soft disabled:text-brown-muted`}
+              />
+            </div>
+            <div>
+              <label htmlFor="profileMobile" className={labelCls}>
+                Mobile Number
+              </label>
+              <input
+                id="profileMobile"
+                type="tel"
+                value={profileMobile}
+                onChange={(e) => setProfileMobile(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+            <div>
+              <label htmlFor="profileAltMobile" className={labelCls}>
+                Alternate Mobile Number
+              </label>
+              <input
+                id="profileAltMobile"
+                type="tel"
+                value={profileAltMobile}
+                onChange={(e) => setProfileAltMobile(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor="profileAddress" className={labelCls}>
+                Address
+              </label>
+              <textarea
+                id="profileAddress"
+                rows={2}
+                value={profileAddress}
+                onChange={(e) => setProfileAddress(e.target.value)}
+                className="w-full rounded-lg border border-border-warm bg-white px-3 py-2 text-sm text-brown focus:border-olive focus:outline-none focus:ring-2 focus:ring-olive/20"
+              />
+            </div>
+            <div>
+              <label htmlFor="profileCity" className={labelCls}>
+                City
+              </label>
+              <input
+                id="profileCity"
+                type="text"
+                value={profileCity}
+                onChange={(e) => setProfileCity(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+            <div>
+              <label htmlFor="profileState" className={labelCls}>
+                State
+              </label>
+              <input
+                id="profileState"
+                type="text"
+                value={profileState}
+                onChange={(e) => setProfileState(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+            <div>
+              <label htmlFor="profilePinCode" className={labelCls}>
+                PIN Code
+              </label>
+              <input
+                id="profilePinCode"
+                type="text"
+                value={profilePinCode}
+                onChange={(e) => setProfilePinCode(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+            <div>
+              <label htmlFor="profileDob" className={labelCls}>
+                Date of Birth (Optional)
+              </label>
+              <input
+                id="profileDob"
+                type="date"
+                value={profileDob}
+                onChange={(e) => setProfileDob(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+            <div>
+              <label htmlFor="profileGender" className={labelCls}>
+                Gender (Optional)
+              </label>
+              <select
+                id="profileGender"
+                value={profileGender}
+                onChange={(e) => setProfileGender(e.target.value)}
+                className={inputCls}
+              >
+                <option value="">— Select —</option>
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <div />
+            <div>
+              <label htmlFor="profileEmergencyName" className={labelCls}>
+                Emergency Contact Name (Optional)
+              </label>
+              <input
+                id="profileEmergencyName"
+                type="text"
+                value={profileEmergencyName}
+                onChange={(e) => setProfileEmergencyName(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+            <div>
+              <label htmlFor="profileEmergencyNumber" className={labelCls}>
+                Emergency Contact Number (Optional)
+              </label>
+              <input
+                id="profileEmergencyNumber"
+                type="tel"
+                value={profileEmergencyNumber}
+                onChange={(e) => setProfileEmergencyNumber(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+          </div>
+
           <button
             type="submit"
             disabled={savingProfile}
@@ -1337,6 +1766,162 @@ export function SettingsClient({
         onConfirm={() => void handleUndoMonthlyReset()}
         onCancel={() => setUndoResetTarget(null)}
       />
+
+      {/* ADMIN View Staff Profile Modal */}
+      {isAdmin && viewProfileTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#22354A]/45 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border-warm bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-border-warm px-6 py-4">
+              <div className="flex items-center gap-3">
+                <div className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border border-border-warm bg-[#22354A] text-sm font-bold text-white">
+                  {viewProfileTarget.photoUrl ? (
+                    <img
+                      src={viewProfileTarget.photoUrl}
+                      alt={viewProfileTarget.name}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    getInitials(viewProfileTarget.name)
+                  )}
+                </div>
+                <div>
+                  <h3 className="text-base font-semibold text-[#22354A]">
+                    {viewProfileTarget.name}
+                  </h3>
+                  <div className="flex items-center gap-2 text-xs text-brown-muted">
+                    <span>{viewProfileTarget.email}</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                        viewProfileTarget.isActive
+                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                          : "bg-red-50 text-red-700 border border-red-200"
+                      }`}
+                    >
+                      {viewProfileTarget.isActive ? "Active" : "Inactive"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewProfileTarget(null)}
+                className="rounded-lg p-1 text-brown-muted hover:bg-cream-soft"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5 text-xs">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {[
+                  { label: "Mobile Number", val: viewProfileTarget.mobileNumber },
+                  {
+                    label: "Alternate Mobile",
+                    val: viewProfileTarget.alternateMobileNumber,
+                  },
+                  { label: "City", val: viewProfileTarget.city },
+                  { label: "State", val: viewProfileTarget.state },
+                  { label: "PIN Code", val: viewProfileTarget.pinCode },
+                  { label: "Date of Birth", val: viewProfileTarget.dateOfBirth },
+                  { label: "Gender", val: viewProfileTarget.gender },
+                  {
+                    label: "Emergency Contact",
+                    val: viewProfileTarget.emergencyContactName
+                      ? `${viewProfileTarget.emergencyContactName}${
+                          viewProfileTarget.emergencyContactNumber
+                            ? ` (${viewProfileTarget.emergencyContactNumber})`
+                            : ""
+                        }`
+                      : null,
+                  },
+                ].map((item) => (
+                  <div
+                    key={item.label}
+                    className="rounded-lg border border-border-warm bg-cream/40 px-3 py-2"
+                  >
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-brown-muted">
+                      {item.label}
+                    </div>
+                    <div className="mt-0.5 font-medium text-[#22354A]">
+                      {item.val || "—"}
+                    </div>
+                  </div>
+                ))}
+                <div className="rounded-lg border border-border-warm bg-cream/40 px-3 py-2 sm:col-span-2">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-brown-muted">
+                    Address
+                  </div>
+                  <div className="mt-0.5 font-medium text-[#22354A]">
+                    {viewProfileTarget.address || "—"}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#22354A]">
+                  Assigned Customers ({viewProfileTarget.assignedCustomerCount})
+                </h4>
+                {viewProfileTarget.assignedCustomers.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-border-warm bg-cream/30 px-3 py-4 text-center text-brown-muted">
+                    No customers currently assigned.
+                  </p>
+                ) : (
+                  <div className="max-h-48 overflow-auto rounded-lg border border-border-warm">
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead className="sticky top-0 bg-cream-soft text-brown-muted">
+                        <tr>
+                          <th className="px-3 py-2">Loan_no</th>
+                          <th className="px-3 py-2">Customer Name</th>
+                          <th className="px-3 py-2">Branch</th>
+                          <th className="px-3 py-2">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border-warm">
+                        {viewProfileTarget.assignedCustomers.map((c) => (
+                          <tr key={c.id} className="hover:bg-olive-soft/40">
+                            <td className="px-3 py-2 font-semibold text-[#0082C8] tabular-nums">
+                              <Link
+                                href={`/customers/${c.id}`}
+                                onClick={() => setViewProfileTarget(null)}
+                                className="hover:underline"
+                              >
+                                {c.loanNumber}
+                              </Link>
+                            </td>
+                            <td className="px-3 py-2 text-[#22354A]">
+                              {c.customerName}
+                            </td>
+                            <td className="px-3 py-2 text-brown-muted">
+                              {c.branchName}
+                            </td>
+                            <td className="px-3 py-2 font-semibold text-[#22354A]">
+                              {c.colourStatus}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex justify-end border-t border-border-warm bg-cream/40 px-6 py-3">
+              <button
+                type="button"
+                onClick={() => setViewProfileTarget(null)}
+                className="rounded-lg border border-border-warm bg-white px-4 py-1.5 text-xs font-medium text-brown hover:bg-cream-soft"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <Toast toast={toast} onClose={() => setToast(null)} />
     </div>

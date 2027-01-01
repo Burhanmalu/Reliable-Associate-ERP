@@ -19,7 +19,11 @@ export async function POST(req: NextRequest) {
     }
 
     const folder: UploadFolder =
-      folderRaw === "branding" ? "branding" : "customers";
+      folderRaw === "branding"
+        ? "branding"
+        : folderRaw === "profiles"
+        ? "profiles"
+        : "customers";
 
     if (folder === "branding" && auth.session.role !== "ADMIN") {
       return NextResponse.json(

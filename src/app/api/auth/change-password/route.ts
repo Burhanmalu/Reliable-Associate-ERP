@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
-import { requireAuth } from "@/lib/auth";
+import { clearSessionCookie, requireAuth } from "@/lib/auth";
 import { changePasswordSchema } from "@/lib/validation";
 
 export async function POST(req: NextRequest) {
@@ -14,6 +14,13 @@ export async function POST(req: NextRequest) {
     if (!parsed.success) {
       return NextResponse.json(
         { error: parsed.error.issues[0]?.message || "Invalid password input." },
+        { status: 400 }
+      );
+    }
+
+    if (parsed.data.newPassword === parsed.data.currentPassword) {
+      return NextResponse.json(
+        { error: "New password must be different from your current password." },
         { status: 400 }
       );
     }
@@ -40,15 +47,22 @@ export async function POST(req: NextRequest) {
     const passwordHash = await bcrypt.hash(parsed.data.newPassword, 12);
     await prisma.user.update({
       where: { id: user.id },
-      data: { passwordHash },
+      data: {
+        passwordHash,
+        passwordChangedAt: new Date(),
+      },
     });
 
-    return NextResponse.json({
+    // Clear session cookie so user signs in fresh with the new password
+    const res = NextResponse.json({
       success: true,
-      message: "Password updated successfully.",
+      message: "Password updated successfully. Please sign in again.",
+      requireRelogin: true,
     });
+    clearSessionCookie(res);
+    return res;
   } catch (err) {
-    console.error("Change password error:", err);
+    console.error("Change password error:", err instanceof Error ? err.name : "Unknown");
     return NextResponse.json(
       { error: "Failed to update password." },
       { status: 500 }

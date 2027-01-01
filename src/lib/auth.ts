@@ -13,6 +13,8 @@ export interface SessionPayload {
   email: string;
   name: string;
   role: SessionRole;
+  photoUrl?: string | null;
+  iat?: number;
 }
 
 function getSecretKey(): Uint8Array {
@@ -56,6 +58,7 @@ export async function verifySessionToken(
       email: payload.email,
       name: payload.name,
       role: payload.role,
+      iat: typeof payload.iat === "number" ? payload.iat : undefined,
     };
   } catch {
     return null;
@@ -69,9 +72,19 @@ export async function getSession(): Promise<SessionPayload | null> {
   return verifySessionToken(token);
 }
 
+function isTokenInvalidatedByPasswordChange(
+  tokenIatSeconds: number | undefined,
+  passwordChangedAt: Date | null | undefined
+): boolean {
+  if (!passwordChangedAt) return false;
+  if (typeof tokenIatSeconds !== "number") return true;
+  // Allow 1-second skew margin for tokens issued in the same second as change
+  return tokenIatSeconds + 1 < Math.floor(passwordChangedAt.getTime() / 1000);
+}
+
 /**
- * Verifies the JWT cookie AND checks PostgreSQL for active status and current role.
- * Use this in protected SSR pages so deactivated or demoted users cannot render pages.
+ * Verifies the JWT cookie AND checks PostgreSQL for active status, fresh role,
+ * fresh photoUrl, and password-change invalidation.
  */
 export async function getVerifiedSession(): Promise<SessionPayload | null> {
   const session = await getSession();
@@ -79,10 +92,22 @@ export async function getVerifiedSession(): Promise<SessionPayload | null> {
 
   const dbUser = await prisma.user.findUnique({
     where: { id: session.userId },
-    select: { id: true, name: true, email: true, role: true, isActive: true },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      role: true,
+      isActive: true,
+      photoUrl: true,
+      passwordChangedAt: true,
+    },
   });
 
   if (!dbUser || !dbUser.isActive) {
+    return null;
+  }
+
+  if (isTokenInvalidatedByPasswordChange(session.iat, dbUser.passwordChangedAt)) {
     return null;
   }
 
@@ -91,6 +116,7 @@ export async function getVerifiedSession(): Promise<SessionPayload | null> {
     email: dbUser.email,
     name: dbUser.name,
     role: dbUser.role,
+    photoUrl: dbUser.photoUrl,
   };
 }
 
@@ -124,10 +150,17 @@ export async function requireAuth(): Promise<
     };
   }
 
-  // Re-verify active status and current role directly against PostgreSQL
   const dbUser = await prisma.user.findUnique({
     where: { id: session.userId },
-    select: { id: true, name: true, email: true, role: true, isActive: true },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      role: true,
+      isActive: true,
+      photoUrl: true,
+      passwordChangedAt: true,
+    },
   });
 
   if (!dbUser || !dbUser.isActive) {
@@ -139,12 +172,22 @@ export async function requireAuth(): Promise<
     };
   }
 
+  if (isTokenInvalidatedByPasswordChange(session.iat, dbUser.passwordChangedAt)) {
+    return {
+      error: NextResponse.json(
+        { error: "Session expired after password change. Please sign in again." },
+        { status: 401 }
+      ),
+    };
+  }
+
   return {
     session: {
       userId: dbUser.id,
       email: dbUser.email,
       name: dbUser.name,
       role: dbUser.role,
+      photoUrl: dbUser.photoUrl,
     },
   };
 }

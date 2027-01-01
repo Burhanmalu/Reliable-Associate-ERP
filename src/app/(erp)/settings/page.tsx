@@ -9,7 +9,7 @@ export default async function SettingsPage() {
   const session = await getVerifiedSession();
   if (!session) redirect("/login");
 
-  const [companySetting, branches, users, resetLogs] = await Promise.all([
+  const [companySetting, branches, users, resetLogs, me] = await Promise.all([
     prisma.companySetting.upsert({
       where: { id: "default" },
       update: {},
@@ -55,6 +55,8 @@ export default async function SettingsPage() {
             email: true,
             role: true,
             isActive: true,
+            photoUrl: true,
+            mobileNumber: true,
             createdAt: true,
             _count: {
               select: { customerAssignments: true },
@@ -68,6 +70,22 @@ export default async function SettingsPage() {
           take: 12,
         })
       : Promise.resolve([]),
+    prisma.user.findUnique({
+      where: { id: session.userId },
+      select: {
+        photoUrl: true,
+        mobileNumber: true,
+        alternateMobileNumber: true,
+        address: true,
+        city: true,
+        state: true,
+        pinCode: true,
+        dateOfBirth: true,
+        gender: true,
+        emergencyContactName: true,
+        emergencyContactNumber: true,
+      },
+    }),
   ]);
 
   return (
@@ -77,6 +95,19 @@ export default async function SettingsPage() {
         name: session.name,
         email: session.email,
         role: session.role,
+        photoUrl: me?.photoUrl ?? null,
+        mobileNumber: me?.mobileNumber ?? "",
+        alternateMobileNumber: me?.alternateMobileNumber ?? "",
+        address: me?.address ?? "",
+        city: me?.city ?? "",
+        state: me?.state ?? "",
+        pinCode: me?.pinCode ?? "",
+        dateOfBirth: me?.dateOfBirth
+          ? me.dateOfBirth.toISOString().slice(0, 10)
+          : "",
+        gender: me?.gender ?? "",
+        emergencyContactName: me?.emergencyContactName ?? "",
+        emergencyContactNumber: me?.emergencyContactNumber ?? "",
       }}
       initialCompany={{
         companyName: companySetting.companyName,
@@ -98,6 +129,8 @@ export default async function SettingsPage() {
         email: u.email,
         role: u.role,
         isActive: u.isActive,
+        photoUrl: u.photoUrl,
+        mobileNumber: u.mobileNumber,
         createdAt: u.createdAt.toISOString(),
         assignedCustomerCount: u._count.customerAssignments,
       }))}

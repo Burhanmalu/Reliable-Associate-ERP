@@ -50,6 +50,7 @@ export default async function ErpLayout({
         name: session.name,
         email: session.email,
         role: session.role,
+        photoUrl: session.photoUrl ?? null,
       }}
       company={company}
       unreadActivityCount={unreadActivityCount}

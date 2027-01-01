@@ -10,6 +10,8 @@ const userSelect = {
   email: true,
   role: true,
   isActive: true,
+  photoUrl: true,
+  mobileNumber: true,
   createdAt: true,
   _count: {
     select: { customerAssignments: true },
@@ -22,6 +24,8 @@ function formatUserResponse(u: {
   email: string;
   role: "ADMIN" | "STAFF";
   isActive: boolean;
+  photoUrl: string | null;
+  mobileNumber: string | null;
   createdAt: Date;
   _count: { customerAssignments: number };
 }) {
@@ -31,6 +35,8 @@ function formatUserResponse(u: {
     email: u.email,
     role: u.role,
     isActive: u.isActive,
+    photoUrl: u.photoUrl,
+    mobileNumber: u.mobileNumber,
     createdAt: u.createdAt,
     assignedCustomerCount: u._count.customerAssignments,
   };

@@ -11,7 +11,9 @@ function hasExpectedModels(client: PrismaClient | undefined): client is PrismaCl
   return (
     typeof c.user === "object" &&
     typeof c.customer === "object" &&
-    typeof c.userBranch === "object" &&
+    typeof c.customerAssignment === "object" &&
+    typeof c.paymentRecord === "object" &&
+    typeof c.monthlyResetLog === "object" &&
     typeof c.loginRateLimit === "object" &&
     typeof c.importJob === "object"
   );

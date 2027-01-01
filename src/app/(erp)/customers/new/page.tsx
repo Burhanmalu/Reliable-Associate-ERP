@@ -11,21 +11,14 @@ export default async function NewCustomerPage() {
 
   const isStaff = session.role === "STAFF";
   const [branches, users] = await Promise.all([
-    isStaff
-      ? prisma.branch.findMany({
-          where: {
-            assignedUsers: { some: { userId: session.userId } },
-          },
-          orderBy: { branchName: "asc" },
-          select: { id: true, branchName: true },
-        })
-      : prisma.branch.findMany({
-          orderBy: { branchName: "asc" },
-          select: { id: true, branchName: true },
-        }),
+    prisma.branch.findMany({
+      orderBy: { branchName: "asc" },
+      select: { id: true, branchName: true },
+    }),
     isStaff
       ? Promise.resolve([])
       : prisma.user.findMany({
+          where: { isActive: true },
           orderBy: { name: "asc" },
           select: { id: true, name: true, email: true },
         }),

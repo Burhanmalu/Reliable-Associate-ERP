@@ -13,14 +13,14 @@ export async function GET(
   const { id } = await context.params;
   const customer = await prisma.customer.findUnique({
     where: { id },
-    select: { id: true, assignedToUserId: true },
+    select: { id: true, assignments: { select: { userId: true } } },
   });
   if (!customer) {
     return NextResponse.json({ error: "Customer not found." }, { status: 404 });
   }
   if (
     auth.session.role === "STAFF" &&
-    customer.assignedToUserId !== auth.session.userId
+    !customer.assignments.some((a) => a.userId === auth.session.userId)
   ) {
     return NextResponse.json(
       { error: "Forbidden: You do not have access to this customer." },
@@ -47,14 +47,14 @@ export async function POST(
   try {
     const customer = await prisma.customer.findUnique({
       where: { id },
-      select: { id: true, assignedToUserId: true },
+      select: { id: true, assignments: { select: { userId: true } } },
     });
     if (!customer) {
       return NextResponse.json({ error: "Customer not found." }, { status: 404 });
     }
     if (
       auth.session.role === "STAFF" &&
-      customer.assignedToUserId !== auth.session.userId
+      !customer.assignments.some((a) => a.userId === auth.session.userId)
     ) {
       return NextResponse.json(
         { error: "Forbidden: You do not have access to this customer." },

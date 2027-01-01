@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
+import { formatPtpDate, parseDateOnlyUtc } from "@/lib/customerStatus";
 
 export async function GET(req: NextRequest) {
   const auth = await requireAuth();
@@ -14,6 +15,8 @@ export async function GET(req: NextRequest) {
     const search = (searchParams.get("search") || "").trim();
     const branchId = (searchParams.get("branchId") || "").trim();
     const assignedToUserId = (searchParams.get("assignedToUserId") || "").trim();
+    const colourStatus = (searchParams.get("colourStatus") || "").trim().toUpperCase();
+    const ptpDateFilter = (searchParams.get("ptpDate") || "").trim();
     const sortBy = searchParams.get("sortBy") || "createdAt";
     const sortOrder = searchParams.get("sortOrder") === "asc" ? "asc" : "desc";
 
@@ -28,13 +31,26 @@ export async function GET(req: NextRequest) {
     if (branchId.length > 0) {
       where.branchId = branchId;
     }
-    // Strict backend enforcement: STAFF can only export customers assigned to them
+    if (
+      colourStatus === "WHITE" ||
+      colourStatus === "GREEN" ||
+      colourStatus === "RED"
+    ) {
+      where.colourStatus = colourStatus;
+    }
+    if (ptpDateFilter.length > 0) {
+      const parsedPtp = parseDateOnlyUtc(ptpDateFilter);
+      if (parsedPtp) {
+        where.ptpDate = parsedPtp;
+      }
+    }
+    // Strict backend enforcement: STAFF can only export customers explicitly assigned to them
     if (auth.session.role === "STAFF") {
-      where.assignedToUserId = auth.session.userId;
+      where.assignments = { some: { userId: auth.session.userId } };
     } else if (assignedToUserId === "unassigned") {
-      where.assignedToUserId = null;
+      where.assignments = { none: {} };
     } else if (assignedToUserId.length > 0) {
-      where.assignedToUserId = assignedToUserId;
+      where.assignments = { some: { userId: assignedToUserId } };
     }
 
     let orderBy: Prisma.CustomerOrderByWithRelationInput = { createdAt: "desc" };
@@ -50,7 +66,10 @@ export async function GET(req: NextRequest) {
         orderBy,
         include: {
           branch: { select: { branchName: true } },
-          assignedTo: { select: { name: true, email: true } },
+          assignments: {
+            orderBy: { user: { name: "asc" } },
+            select: { user: { select: { name: true } } },
+          },
           references: { orderBy: { referenceNumber: "asc" } },
           feedbacks: {
             orderBy: [{ feedbackDate: "desc" }, { createdAt: "desc" }],
@@ -120,7 +139,9 @@ export async function GET(req: NextRequest) {
           ? formatDate(latestFeedback.feedbackDate, dateFmt)
           : "",
         Landmark: c.landmark || "",
-        "Assigned To": c.assignedTo?.name || "",
+        "Assigned To": c.assignments.map((a) => a.user.name).join(", "),
+        "PTP (Promise to Pay)": c.ptpDate ? formatPtpDate(c.ptpDate) : "",
+        "Colour Status": c.colourStatus,
         "Customer Type": c.customerType,
       };
     });

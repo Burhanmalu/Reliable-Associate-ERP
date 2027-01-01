@@ -20,10 +20,16 @@ export default async function CustomerProfilePage({
       where: { id },
       include: {
         branch: { select: { branchName: true } },
-        assignedTo: { select: { id: true, name: true, email: true } },
+        assignments: {
+          orderBy: { user: { name: "asc" } },
+          select: { user: { select: { id: true, name: true, email: true } } },
+        },
         references: { orderBy: { referenceNumber: "asc" } },
         feedbacks: {
           orderBy: [{ feedbackDate: "desc" }, { createdAt: "desc" }],
+        },
+        payments: {
+          orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
         },
       },
     }),
@@ -35,13 +41,15 @@ export default async function CustomerProfilePage({
 
   if (!customer) notFound();
 
-  // Strict server-side access control: STAFF can only view customers assigned to them
+  // Strict server-side access control: STAFF can only view explicitly assigned customers
   if (
     session.role === "STAFF" &&
-    customer.assignedToUserId !== session.userId
+    !customer.assignments.some((a) => a.user.id === session.userId)
   ) {
     redirect("/customers");
   }
+
+  const assignedUsers = customer.assignments.map((a) => a.user);
 
   return (
     <CustomerProfileClient
@@ -54,8 +62,12 @@ export default async function CustomerProfilePage({
         loanNumber: customer.loanNumber,
         customerType: customer.customerType,
         branchName: customer.branch.branchName,
-        assignedToName: customer.assignedTo?.name ?? null,
-        assignedToEmail: customer.assignedTo?.email ?? null,
+        assignedToName:
+          assignedUsers.length > 0
+            ? assignedUsers.map((u) => u.name).join(", ")
+            : null,
+        assignedToEmail:
+          assignedUsers.length === 1 ? assignedUsers[0].email : null,
         phoneNumber: customer.phoneNumber,
         fatherName: customer.fatherName,
         spouseName: customer.spouseName,
@@ -103,12 +115,21 @@ export default async function CustomerProfilePage({
         lastPaymentDate: customer.lastPaymentDate
           ? customer.lastPaymentDate.toISOString()
           : null,
+        ptpDate: customer.ptpDate ? customer.ptpDate.toISOString() : null,
+        colourStatus: customer.colourStatus,
         references: customer.references,
         feedbacks: customer.feedbacks.map((f) => ({
           id: f.id,
           feedback: f.feedback,
           feedbackDate: f.feedbackDate.toISOString(),
           createdAt: f.createdAt.toISOString(),
+        })),
+        payments: customer.payments.map((p) => ({
+          id: p.id,
+          amount: Number(p.amount),
+          paymentDate: p.paymentDate.toISOString(),
+          notes: p.notes,
+          createdAt: p.createdAt.toISOString(),
         })),
       }}
     />

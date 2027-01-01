@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/auth";
 import { customerSchema } from "@/lib/validation";
+import { parseDateOnlyUtc } from "@/lib/customerStatus";
 
 const ALLOWED_PAGE_SIZES = new Set([10, 25, 50, 100]);
 
@@ -15,6 +16,8 @@ export async function GET(req: NextRequest) {
     const search = (searchParams.get("search") || "").trim();
     const branchId = (searchParams.get("branchId") || "").trim();
     const assignedToUserId = (searchParams.get("assignedToUserId") || "").trim();
+    const colourStatus = (searchParams.get("colourStatus") || "").trim().toUpperCase();
+    const ptpDateFilter = (searchParams.get("ptpDate") || "").trim();
     const sortBy = searchParams.get("sortBy") || "createdAt";
     const sortOrder = searchParams.get("sortOrder") === "asc" ? "asc" : "desc";
 
@@ -39,13 +42,28 @@ export async function GET(req: NextRequest) {
       where.branchId = branchId;
     }
 
-    // Strict backend enforcement: STAFF can ONLY see customers assigned to them
+    if (
+      colourStatus === "WHITE" ||
+      colourStatus === "GREEN" ||
+      colourStatus === "RED"
+    ) {
+      where.colourStatus = colourStatus;
+    }
+
+    if (ptpDateFilter.length > 0) {
+      const parsedPtp = parseDateOnlyUtc(ptpDateFilter);
+      if (parsedPtp) {
+        where.ptpDate = parsedPtp;
+      }
+    }
+
+    // Strict backend enforcement: STAFF can ONLY see customers explicitly assigned to them
     if (isStaff) {
-      where.assignedToUserId = auth.session.userId;
+      where.assignments = { some: { userId: auth.session.userId } };
     } else if (assignedToUserId === "unassigned") {
-      where.assignedToUserId = null;
+      where.assignments = { none: {} };
     } else if (assignedToUserId.length > 0) {
-      where.assignedToUserId = assignedToUserId;
+      where.assignments = { some: { userId: assignedToUserId } };
     }
 
     let orderBy: Prisma.CustomerOrderByWithRelationInput = {
@@ -60,7 +78,7 @@ export async function GET(req: NextRequest) {
     }
 
     const totalScopeWhere: Prisma.CustomerWhereInput = isStaff
-      ? { assignedToUserId: auth.session.userId }
+      ? { assignments: { some: { userId: auth.session.userId } } }
       : {};
 
     const [total, totalAllCustomers, customers] = await Promise.all([
@@ -75,8 +93,11 @@ export async function GET(req: NextRequest) {
           branch: {
             select: { id: true, branchName: true },
           },
-          assignedTo: {
-            select: { id: true, name: true, email: true },
+          assignments: {
+            orderBy: { user: { name: "asc" } },
+            select: {
+              user: { select: { id: true, name: true, email: true } },
+            },
           },
           _count: {
             select: { feedbacks: true },
@@ -86,16 +107,22 @@ export async function GET(req: NextRequest) {
     ]);
 
     return NextResponse.json({
-      customers: customers.map((c) => ({
-        id: c.id,
-        photoUrl: c.photoUrl,
-        customerName: c.customerName,
-        loanNumber: c.loanNumber,
-        customerType: c.customerType,
-        branchId: c.branchId,
-        branchName: c.branch.branchName,
-        assignedToUserId: c.assignedToUserId,
-        assignedToName: c.assignedTo?.name ?? null,
+      customers: customers.map((c) => {
+        const assignedUsers = c.assignments.map((a) => a.user);
+        return {
+          id: c.id,
+          photoUrl: c.photoUrl,
+          customerName: c.customerName,
+          loanNumber: c.loanNumber,
+          customerType: c.customerType,
+          branchId: c.branchId,
+          branchName: c.branch.branchName,
+          assignedUsers,
+          assignedToUserId: assignedUsers[0]?.id ?? null,
+          assignedToName:
+            assignedUsers.length > 0
+              ? assignedUsers.map((u) => u.name).join(", ")
+              : null,
         phoneNumber: c.phoneNumber,
         fatherName: c.fatherName,
         spouseName: c.spouseName,
@@ -124,9 +151,12 @@ export async function GET(req: NextRequest) {
         lastPaymentAmount:
           c.lastPaymentAmount !== null ? Number(c.lastPaymentAmount) : null,
         lastPaymentDate: c.lastPaymentDate,
+        ptpDate: c.ptpDate,
+        colourStatus: c.colourStatus,
         feedbackCount: c._count.feedbacks,
         updatedAt: c.updatedAt,
-      })),
+        };
+      }),
       pagination: {
         page,
         pageSize,
@@ -290,6 +320,14 @@ export async function POST(req: NextRequest) {
         lastPaymentDate: data.lastPaymentDate
           ? new Date(data.lastPaymentDate)
           : null,
+        assignments: assignedToUserId
+          ? {
+              create: {
+                userId: assignedToUserId,
+                assignedBy: auth.session.userId,
+              },
+            }
+          : undefined,
         references:
           referencesToCreate.length > 0
             ? { create: referencesToCreate }

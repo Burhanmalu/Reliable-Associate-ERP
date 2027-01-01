@@ -11,10 +11,11 @@ export async function GET() {
   const branches = await prisma.branch.findMany({
     where: isStaff
       ? {
-          OR: [
-            { assignedUsers: { some: { userId: auth.session.userId } } },
-            { customers: { some: { assignedToUserId: auth.session.userId } } },
-          ],
+          customers: {
+            some: {
+              assignments: { some: { userId: auth.session.userId } },
+            },
+          },
         }
       : undefined,
     orderBy: { branchName: "asc" },
@@ -22,7 +23,11 @@ export async function GET() {
       _count: {
         select: {
           customers: isStaff
-            ? { where: { assignedToUserId: auth.session.userId } }
+            ? {
+                where: {
+                  assignments: { some: { userId: auth.session.userId } },
+                },
+              }
             : true,
         },
       },

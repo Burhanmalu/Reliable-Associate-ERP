@@ -126,6 +126,18 @@ async function runImportJob(jobId: string, analysis: SmartImportAnalysis) {
             data: updateData,
           });
 
+          if (parsed.assignedToUserId) {
+            await tx.customerAssignment.createMany({
+              data: [
+                {
+                  customerId: oldItem.customerId,
+                  userId: parsed.assignedToUserId,
+                },
+              ],
+              skipDuplicates: true,
+            });
+          }
+
           if (parsed.ref1Name || parsed.ref1Mobile) {
             const existingRef1 = await tx.reference.findUnique({
               where: {
@@ -310,6 +322,9 @@ async function runImportJob(jobId: string, analysis: SmartImportAnalysis) {
               totalFinance: toDec(parsed.totalFinance),
               lastPaymentAmount: toDec(parsed.lastPaymentAmount),
               lastPaymentDate: parsed.lastPaymentDate,
+              assignments: parsed.assignedToUserId
+                ? { create: { userId: parsed.assignedToUserId } }
+                : undefined,
               references: refs.length > 0 ? { create: refs } : undefined,
               feedbacks: parsed.feedback
                 ? {

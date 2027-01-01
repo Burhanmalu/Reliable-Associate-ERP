@@ -15,10 +15,11 @@ export default async function CustomersPage() {
     isStaff
       ? prisma.branch.findMany({
           where: {
-            OR: [
-              { assignedUsers: { some: { userId: session.userId } } },
-              { customers: { some: { assignedToUserId: session.userId } } },
-            ],
+            customers: {
+              some: {
+                assignments: { some: { userId: session.userId } },
+              },
+            },
           },
           orderBy: { branchName: "asc" },
           select: { id: true, branchName: true },
@@ -30,8 +31,9 @@ export default async function CustomersPage() {
     isStaff
       ? Promise.resolve([])
       : prisma.user.findMany({
+          where: { isActive: true },
           orderBy: { name: "asc" },
-          select: { id: true, name: true, email: true },
+          select: { id: true, name: true, email: true, role: true },
         }),
     prisma.companySetting.findUnique({
       where: { id: "default" },

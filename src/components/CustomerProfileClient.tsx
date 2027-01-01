@@ -18,10 +18,59 @@ import {
   Hash,
   UserCheck,
   X,
+  CheckCircle2,
 } from "lucide-react";
 import { formatCurrency, formatDate, getInitials } from "@/lib/format";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { Toast, ToastMessage } from "@/components/Toast";
+
+type ColourStatusType = "WHITE" | "GREEN" | "RED";
+
+function formatPtpDDMMYYYY(value: string | null | undefined): string {
+  if (!value) return "—";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "—";
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const yyyy = d.getUTCFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+function toPtpInputValue(value: string | null | undefined): string {
+  if (!value) return "";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toISOString().slice(0, 10);
+}
+
+const COLOUR_STATUS_META: Record<
+  ColourStatusType,
+  { label: string; badgeCls: string; dotCls: string }
+> = {
+  WHITE: {
+    label: "WHITE — Normal",
+    badgeCls: "border-slate-300 bg-white text-[#22354A]",
+    dotCls: "bg-white border border-slate-400",
+  },
+  GREEN: {
+    label: "GREEN — Payment Accepted",
+    badgeCls: "border-emerald-300 bg-emerald-50 text-emerald-800",
+    dotCls: "bg-emerald-500",
+  },
+  RED: {
+    label: "RED — PTP Given",
+    badgeCls: "border-red-300 bg-red-50 text-red-800",
+    dotCls: "bg-red-500",
+  },
+};
+
+interface PaymentRecordItem {
+  id: string;
+  amount: number;
+  paymentDate: string;
+  notes: string | null;
+  createdAt: string;
+}
 
 interface ReferenceItem {
   id: string;
@@ -74,8 +123,11 @@ interface CustomerProfileData {
   foreclosure: number;
   lastPaymentAmount: number | null;
   lastPaymentDate: string | null;
+  ptpDate: string | null;
+  colourStatus: ColourStatusType;
   references: ReferenceItem[];
   feedbacks: FeedbackItem[];
+  payments: PaymentRecordItem[];
 }
 
 interface CustomerProfileClientProps {
@@ -113,6 +165,22 @@ export function CustomerProfileClient({
     useState<ProfileSectionId>("contact");
 
   const [feedbacks, setFeedbacks] = useState<FeedbackItem[]>(customer.feedbacks);
+  const [payments, setPayments] = useState<PaymentRecordItem[]>(customer.payments || []);
+  const [colourStatus, setColourStatus] = useState<ColourStatusType>(
+    customer.colourStatus || "WHITE"
+  );
+  const [ptpDate, setPtpDate] = useState<string | null>(customer.ptpDate);
+  const [ptpInput, setPtpInput] = useState<string>(toPtpInputValue(customer.ptpDate));
+  const [savingPtp, setSavingPtp] = useState(false);
+
+  const [lastPayAmt, setLastPayAmt] = useState<number | null>(customer.lastPaymentAmount);
+  const [lastPayDate, setLastPayDate] = useState<string | null>(customer.lastPaymentDate);
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [payAmountInput, setPayAmountInput] = useState("");
+  const [payDateInput, setPayDateInput] = useState(new Date().toISOString().slice(0, 10));
+  const [payNotesInput, setPayNotesInput] = useState("");
+  const [savingPayment, setSavingPayment] = useState(false);
+
   const [showAddFeedback, setShowAddFeedback] = useState(false);
   const [feedbackText, setFeedbackText] = useState("");
   const [feedbackDate, setFeedbackDate] = useState(
@@ -133,6 +201,80 @@ export function CustomerProfileClient({
       : customer.dpd >= 30
       ? "bg-[#FEF6E7] text-[#8C5A14] border-[#EAD5AE]"
       : "bg-olive-soft text-olive border-olive-border";
+
+  const handleSavePtp = async (nextDate: string | null) => {
+    setSavingPtp(true);
+    try {
+      const res = await fetch(`/api/customers/${customer.id}/ptp`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ptpDate: nextDate }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setToast({
+          type: "error",
+          text: data.error || "Failed to update PTP date.",
+        });
+        return;
+      }
+      setPtpDate(data.customer.ptpDate);
+      setPtpInput(toPtpInputValue(data.customer.ptpDate));
+      setColourStatus(data.customer.colourStatus);
+      setToast({
+        type: "success",
+        text: data.customer.ptpDate
+          ? `PTP set to ${formatPtpDDMMYYYY(data.customer.ptpDate)}. Status changed to RED.`
+          : "PTP date cleared.",
+      });
+    } catch {
+      setToast({ type: "error", text: "Network error while updating PTP." });
+    } finally {
+      setSavingPtp(false);
+    }
+  };
+
+  const handleAcceptPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingPayment(true);
+    try {
+      const res = await fetch(`/api/customers/${customer.id}/payment`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          amount: Number(payAmountInput),
+          paymentDate: payDateInput,
+          notes: payNotesInput.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setToast({
+          type: "error",
+          text: data.error || "Failed to record payment.",
+        });
+        return;
+      }
+      setPayments((prev) => [data.payment, ...prev]);
+      setColourStatus(data.customer.colourStatus);
+      setPtpDate(null);
+      setPtpInput("");
+      setLastPayAmt(data.customer.lastPaymentAmount);
+      setLastPayDate(data.customer.lastPaymentDate);
+      setPayAmountInput("");
+      setPayNotesInput("");
+      setShowPaymentModal(false);
+      setActiveSection("payment");
+      setToast({
+        type: "success",
+        text: "Payment accepted! PTP cleared and status changed to GREEN.",
+      });
+    } catch {
+      setToast({ type: "error", text: "Network error while recording payment." });
+    } finally {
+      setSavingPayment(false);
+    }
+  };
 
   const handleAddFeedback = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -213,6 +355,14 @@ export function CustomerProfileClient({
         <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <button
             type="button"
+            onClick={() => setShowPaymentModal(true)}
+            className="col-span-2 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-700 sm:col-span-1 sm:min-h-[40px]"
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            Accept Payment
+          </button>
+          <button
+            type="button"
             onClick={() => setShowAddFeedback(true)}
             className="col-span-2 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#0082C8] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#006EA9] sm:col-span-1 sm:min-h-[40px]"
           >
@@ -264,6 +414,20 @@ export function CustomerProfileClient({
               >
                 CURRENT_DPD: {customer.dpd}
               </span>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${COLOUR_STATUS_META[colourStatus].badgeCls}`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${COLOUR_STATUS_META[colourStatus].dotCls}`}
+                />
+                {COLOUR_STATUS_META[colourStatus].label}
+              </span>
+              {ptpDate && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-xs font-semibold text-red-700 tabular-nums">
+                  <Calendar className="h-3 w-3" />
+                  PTP: {formatPtpDDMMYYYY(ptpDate)}
+                </span>
+              )}
               {customer.customerType && (
                 <span
                   className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wide ${
@@ -306,6 +470,42 @@ export function CustomerProfileClient({
                 <Phone className="h-4 w-4" />
                 {customer.phoneNumber}
               </a>
+            </div>
+
+            {/* Inline PTP (Promise to Pay) Control */}
+            <div className="mt-4 flex flex-wrap items-center gap-2.5 rounded-lg border border-border-warm bg-cream/60 px-3.5 py-2.5">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#22354A]">
+                <Calendar className="h-3.5 w-3.5 text-[#0082C8]" />
+                <span>PTP (Promise to Pay):</span>
+              </div>
+              <input
+                type="date"
+                value={ptpInput}
+                onChange={(e) => setPtpInput(e.target.value)}
+                aria-label="PTP (Promise to Pay)"
+                className="h-9 rounded-md border border-border-warm bg-white px-2.5 text-xs text-[#22354A] focus:border-[#0082C8] focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={savingPtp || !ptpInput}
+                onClick={() => void handleSavePtp(ptpInput)}
+                className="h-9 rounded-md bg-[#22354A] px-3 text-xs font-semibold text-white transition hover:bg-[#1B2B3C] disabled:opacity-50"
+              >
+                {savingPtp ? "Saving..." : "Save PTP"}
+              </button>
+              {ptpDate && (
+                <button
+                  type="button"
+                  disabled={savingPtp}
+                  onClick={() => void handleSavePtp(null)}
+                  className="h-9 rounded-md border border-border-warm bg-white px-3 text-xs font-medium text-brown-muted hover:bg-cream-soft hover:text-[#22354A] disabled:opacity-50"
+                >
+                  Clear PTP
+                </button>
+              )}
+              <span className="text-xs text-brown-muted tabular-nums">
+                Current: <strong className="text-[#22354A]">{formatPtpDDMMYYYY(ptpDate)}</strong>
+              </span>
             </div>
           </div>
         </div>
@@ -520,11 +720,21 @@ export function CustomerProfileClient({
         {/* SECTION 3 – Payment Information */}
         {activeSection === "payment" && (
           <section className="rounded-xl border border-border-warm bg-white p-5 sm:p-6">
-            <div className="mb-4 flex items-center gap-2 border-b border-border-warm pb-3">
-              <CreditCard className="h-4 w-4 text-[#0082C8]" />
-              <h2 className="text-base font-semibold text-[#22354A]">
-                Payment Information
-              </h2>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-border-warm pb-3">
+              <div className="flex items-center gap-2">
+                <CreditCard className="h-4 w-4 text-[#0082C8]" />
+                <h2 className="text-base font-semibold text-[#22354A]">
+                  Payment Information
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPaymentModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Accept Payment
+              </button>
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -533,7 +743,7 @@ export function CustomerProfileClient({
                   LAST PAY DATE
                 </div>
                 <div className="mt-1.5 text-2xl font-bold text-[#22354A] tabular-nums">
-                  {formatDate(customer.lastPaymentDate, dateFormat)}
+                  {formatDate(lastPayDate, dateFormat)}
                 </div>
               </div>
               <div className="rounded-lg border border-border-warm bg-cream/60 p-5">
@@ -541,9 +751,47 @@ export function CustomerProfileClient({
                   LastpayAmount
                 </div>
                 <div className="mt-1.5 text-2xl font-bold text-[#22354A] tabular-nums">
-                  {formatCurrency(customer.lastPaymentAmount)}
+                  {formatCurrency(lastPayAmt)}
                 </div>
               </div>
+            </div>
+
+            <div className="mt-6">
+              <h3 className="mb-2.5 text-xs font-semibold uppercase tracking-wide text-brown-muted">
+                Payment History ({payments.length})
+              </h3>
+              {payments.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-border-warm bg-cream/40 px-4 py-6 text-center text-xs text-brown-muted">
+                  No accepted payment records yet.
+                </p>
+              ) : (
+                <div className="overflow-x-auto rounded-lg border border-border-warm">
+                  <table className="w-full min-w-[420px] border-collapse text-left text-xs">
+                    <thead className="bg-cream-soft text-brown-muted">
+                      <tr>
+                        <th className="px-3 py-2 font-semibold">Date</th>
+                        <th className="px-3 py-2 text-right font-semibold">Amount</th>
+                        <th className="px-3 py-2 font-semibold">Notes</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border-warm">
+                      {payments.map((p) => (
+                        <tr key={p.id}>
+                          <td className="px-3 py-2 tabular-nums text-[#22354A]">
+                            {formatPtpDDMMYYYY(p.paymentDate)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-semibold tabular-nums text-emerald-700">
+                            {formatCurrency(p.amount)}
+                          </td>
+                          <td className="px-3 py-2 text-brown-muted">
+                            {p.notes || "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </section>
         )}
@@ -764,6 +1012,89 @@ export function CustomerProfileClient({
         onConfirm={handleDeleteCustomer}
         onCancel={() => setConfirmDelete(false)}
       />
+
+      {/* Accept Payment Modal */}
+      {showPaymentModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#22354A]/45 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-xl border border-border-warm bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-border-warm pb-3">
+              <h3 className="text-base font-semibold text-[#22354A]">
+                Accept Payment
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowPaymentModal(false)}
+                className="rounded-lg p-1 text-brown-muted hover:bg-cream-soft"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+              Recording an accepted payment will change the customer status to{" "}
+              <strong>GREEN</strong> and clear any active PTP date.
+            </p>
+            <form onSubmit={handleAcceptPayment} className="mt-4 space-y-3.5">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#22354A]">
+                  Payment Amount (₹)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  value={payAmountInput}
+                  onChange={(e) => setPayAmountInput(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-border-warm px-3 text-sm text-[#22354A] focus:border-[#0082C8] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#22354A]">
+                  Payment Date
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={payDateInput}
+                  onChange={(e) => setPayDateInput(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-border-warm px-3 text-sm text-[#22354A] focus:border-[#0082C8] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#22354A]">
+                  Notes (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={payNotesInput}
+                  onChange={(e) => setPayNotesInput(e.target.value)}
+                  className="w-full rounded-lg border border-border-warm px-3 py-2 text-sm text-[#22354A] focus:border-[#0082C8] focus:outline-none"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPaymentModal(false)}
+                  className="rounded-lg border border-border-warm bg-white px-4 py-2 text-xs font-medium text-brown hover:bg-cream-soft"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingPayment}
+                  className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  {savingPayment ? "Saving..." : "Confirm Payment"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       <Toast toast={toast} onClose={() => setToast(null)} />
     </div>

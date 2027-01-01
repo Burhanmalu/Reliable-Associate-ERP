@@ -33,7 +33,7 @@ export async function GET(
       const photoUrl = `/api/files/customers/${fileName}`;
       const customer = await prisma.customer.findFirst({
         where: { photoUrl },
-        select: { id: true, assignedToUserId: true },
+        select: { id: true, assignments: { select: { userId: true } } },
       });
 
       if (!customer) {
@@ -45,7 +45,7 @@ export async function GET(
 
       if (
         auth.session.role === "STAFF" &&
-        customer.assignedToUserId !== auth.session.userId
+        !customer.assignments.some((a) => a.userId === auth.session.userId)
       ) {
         return NextResponse.json(
           { error: "Forbidden: You do not have access to this customer photo." },

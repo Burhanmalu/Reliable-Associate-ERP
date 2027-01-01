@@ -17,6 +17,7 @@ import {
   X,
   Users,
   AlertCircle,
+  UserPlus,
 } from "lucide-react";
 import { formatCurrency, getInitials } from "@/lib/format";
 import { ConfirmModal } from "@/components/ConfirmModal";
@@ -32,6 +33,7 @@ interface UserOption {
   id: string;
   name: string;
   email: string;
+  role?: "ADMIN" | "STAFF";
 }
 
 interface CustomerRow {
@@ -43,8 +45,11 @@ interface CustomerRow {
   branchId: string;
   branchName: string;
   hub: string | null;
+  assignedUsers: UserOption[];
   assignedToUserId: string | null;
   assignedToName: string | null;
+  ptpDate: string | null;
+  colourStatus: "WHITE" | "GREEN" | "RED";
   phoneNumber: string;
   dpd: number;
   pos: number | null;
@@ -77,6 +82,8 @@ export function CustomerListClient({
   const [search, setSearch] = useState("");
   const [branchId, setBranchId] = useState("");
   const [assignedToUserId, setAssignedToUserId] = useState("");
+  const [colourStatusFilter, setColourStatusFilter] = useState("");
+  const [ptpDateFilter, setPtpDateFilter] = useState("");
   const [sortBy, setSortBy] = useState("createdAt");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
   const [page, setPage] = useState(1);
@@ -90,7 +97,141 @@ export function CustomerListClient({
 
   const [importOpen, setImportOpen] = useState(false);
 
+  // Manual customer-wise multi-user assignment state (ADMIN only)
+  const [selectedCustomerIds, setSelectedCustomerIds] = useState<string[]>([]);
+  const [assignModalTarget, setAssignModalTarget] = useState<{
+    mode: "single" | "bulk";
+    customer?: CustomerRow;
+  } | null>(null);
+  const [assignSelectedUserIds, setAssignSelectedUserIds] = useState<string[]>([]);
+  const [assignSearch, setAssignSearch] = useState("");
+  const [bulkMode, setBulkMode] = useState<"add" | "replace" | "remove">("add");
+  const [savingAssignment, setSavingAssignment] = useState(false);
+
   const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  const assignableStaff = users.filter((u) => !u.role || u.role === "STAFF");
+  const filteredAssignableUsers = assignSearch.trim()
+    ? assignableStaff.filter(
+        (u) =>
+          u.name.toLowerCase().includes(assignSearch.trim().toLowerCase()) ||
+          u.email.toLowerCase().includes(assignSearch.trim().toLowerCase())
+      )
+    : assignableStaff;
+
+  const openSingleAssign = (customer: CustomerRow) => {
+    setAssignModalTarget({ mode: "single", customer });
+    setAssignSelectedUserIds(customer.assignedUsers.map((u) => u.id));
+    setAssignSearch("");
+  };
+
+  const openBulkAssign = () => {
+    setAssignModalTarget({ mode: "bulk" });
+    setAssignSelectedUserIds([]);
+    setBulkMode("add");
+    setAssignSearch("");
+  };
+
+  const toggleCustomerSelected = (customerId: string) => {
+    setSelectedCustomerIds((prev) =>
+      prev.includes(customerId)
+        ? prev.filter((id) => id !== customerId)
+        : [...prev, customerId]
+    );
+  };
+
+  const allVisibleSelected =
+    customers.length > 0 &&
+    customers.every((c) => selectedCustomerIds.includes(c.id));
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedCustomerIds((prev) =>
+        prev.filter((id) => !customers.some((c) => c.id === id))
+      );
+    } else {
+      setSelectedCustomerIds((prev) =>
+        Array.from(new Set([...prev, ...customers.map((c) => c.id)]))
+      );
+    }
+  };
+
+  const handleSaveAssignment = async () => {
+    if (!assignModalTarget) return;
+    setSavingAssignment(true);
+    try {
+      if (assignModalTarget.mode === "single" && assignModalTarget.customer) {
+        const res = await fetch(
+          `/api/customers/${assignModalTarget.customer.id}/assignments`,
+          {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ userIds: assignSelectedUserIds }),
+          }
+        );
+        const data = await res.json();
+        if (!res.ok) {
+          setToast({
+            type: "error",
+            text: data.error || "Failed to update assignments.",
+          });
+          return;
+        }
+        const updatedUsers: UserOption[] = data.assignments || [];
+        setCustomers((prev) =>
+          prev.map((c) =>
+            c.id === assignModalTarget.customer?.id
+              ? {
+                  ...c,
+                  assignedUsers: updatedUsers,
+                  assignedToUserId: updatedUsers[0]?.id ?? null,
+                  assignedToName:
+                    updatedUsers.length > 0
+                      ? updatedUsers.map((u) => u.name).join(", ")
+                      : null,
+                }
+              : c
+          )
+        );
+        setToast({
+          type: "success",
+          text: `Assignments updated for ${assignModalTarget.customer.customerName}.`,
+        });
+      } else {
+        const res = await fetch("/api/customers/assignments/bulk", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            customerIds: selectedCustomerIds,
+            userIds: assignSelectedUserIds,
+            mode: bulkMode,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setToast({
+            type: "error",
+            text: data.error || "Failed to apply bulk assignment.",
+          });
+          return;
+        }
+        setToast({
+          type: "success",
+          text: `Updated assignments for ${selectedCustomerIds.length} customer(s).`,
+        });
+        setSelectedCustomerIds([]);
+        void fetchCustomers();
+      }
+      setAssignModalTarget(null);
+    } catch {
+      setToast({
+        type: "error",
+        text: "Network error while saving assignments.",
+      });
+    } finally {
+      setSavingAssignment(false);
+    }
+  };
 
   // Debounce search input
   useEffect(() => {
@@ -114,6 +255,8 @@ export function CustomerListClient({
       if (search) params.set("search", search);
       if (branchId) params.set("branchId", branchId);
       if (assignedToUserId) params.set("assignedToUserId", assignedToUserId);
+      if (colourStatusFilter) params.set("colourStatus", colourStatusFilter);
+      if (ptpDateFilter) params.set("ptpDate", ptpDateFilter);
 
       const res = await fetch(`/api/customers?${params.toString()}`);
       const data = await res.json();
@@ -136,6 +279,8 @@ export function CustomerListClient({
     search,
     branchId,
     assignedToUserId,
+    colourStatusFilter,
+    ptpDateFilter,
     sortBy,
     sortOrder,
   ]);
@@ -162,6 +307,8 @@ export function CustomerListClient({
     if (search) params.set("search", search);
     if (branchId) params.set("branchId", branchId);
     if (assignedToUserId) params.set("assignedToUserId", assignedToUserId);
+    if (colourStatusFilter) params.set("colourStatus", colourStatusFilter);
+    if (ptpDateFilter) params.set("ptpDate", ptpDateFilter);
     window.location.href = `/api/customers/export?${params.toString()}`;
   };
 
@@ -199,6 +346,38 @@ export function CustomerListClient({
     return "bg-olive-soft text-olive border-olive-border";
   };
 
+  const statusBadgeMeta = (status: "WHITE" | "GREEN" | "RED") => {
+    if (status === "GREEN") {
+      return {
+        label: "GREEN",
+        cls: "border-emerald-300 bg-emerald-50 text-emerald-800",
+        dot: "bg-emerald-500",
+      };
+    }
+    if (status === "RED") {
+      return {
+        label: "RED",
+        cls: "border-red-300 bg-red-50 text-red-800",
+        dot: "bg-red-500",
+      };
+    }
+    return {
+      label: "WHITE",
+      cls: "border-slate-300 bg-white text-[#22354A]",
+      dot: "bg-white border border-slate-400",
+    };
+  };
+
+  const formatPtpShort = (value: string | null) => {
+    if (!value) return "—";
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return "—";
+    const dd = String(d.getUTCDate()).padStart(2, "0");
+    const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+    const yyyy = d.getUTCFullYear();
+    return `${dd}/${mm}/${yyyy}`;
+  };
+
   const startIndex = total === 0 ? 0 : (page - 1) * pageSize + 1;
   const endIndex = Math.min(page * pageSize, total);
 
@@ -215,7 +394,11 @@ export function CustomerListClient({
               <Users className="h-3.5 w-3.5" />
               {totalAllCustomers.toLocaleString("en-IN")} Total Customers
             </span>
-            {(search || branchId || assignedToUserId) && (
+            {(search ||
+              branchId ||
+              assignedToUserId ||
+              colourStatusFilter ||
+              ptpDateFilter) && (
               <span className="text-xs">
                 Showing {total.toLocaleString("en-IN")} matching record(s)
               </span>
@@ -360,7 +543,81 @@ export function CustomerListClient({
             </select>
           </div>
         </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-2.5 border-t border-border-warm pt-3">
+          <select
+            value={colourStatusFilter}
+            onChange={(e) => {
+              setColourStatusFilter(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Filter by colour status"
+            className="h-9 rounded-lg border border-border-warm bg-white px-3 text-xs font-medium text-brown focus:border-olive focus:outline-none focus:ring-2 focus:ring-olive/20"
+          >
+            <option value="">All Colour Statuses</option>
+            <option value="WHITE">WHITE — Normal</option>
+            <option value="GREEN">GREEN — Payment Accepted</option>
+            <option value="RED">RED — PTP Given</option>
+          </select>
+
+          <div className="flex items-center gap-1.5">
+            <label
+              htmlFor="ptp-filter"
+              className="text-xs font-medium text-brown-muted"
+            >
+              PTP Date:
+            </label>
+            <input
+              id="ptp-filter"
+              type="date"
+              value={ptpDateFilter}
+              onChange={(e) => {
+                setPtpDateFilter(e.target.value);
+                setPage(1);
+              }}
+              className="h-9 rounded-lg border border-border-warm bg-white px-2.5 text-xs text-brown focus:border-olive focus:outline-none focus:ring-2 focus:ring-olive/20"
+            />
+            {ptpDateFilter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPtpDateFilter("");
+                  setPage(1);
+                }}
+                className="text-xs font-medium text-[#0082C8] hover:underline"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
       </div>
+
+      {/* Bulk Assign Toolbar (ADMIN only when customers selected) */}
+      {userRole === "ADMIN" && selectedCustomerIds.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-olive-border bg-olive-soft px-4 py-2.5">
+          <span className="text-sm font-medium text-[#22354A]">
+            <strong>{selectedCustomerIds.length}</strong> customer(s) selected
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={openBulkAssign}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0082C8] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#006EA9]"
+            >
+              <UserPlus className="h-3.5 w-3.5" />
+              Assign Users
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedCustomerIds([])}
+              className="rounded-lg border border-border-warm bg-white px-3 py-1.5 text-xs font-medium text-brown hover:bg-cream-soft"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Data Table */}
       <div className="overflow-hidden rounded-xl border border-border-warm bg-surface shadow-xs">
@@ -376,7 +633,18 @@ export function CustomerListClient({
             <thead className="sticky top-0 z-20 bg-[#EDF2F8]">
               <tr className="border-b border-border-warm text-[11px] font-semibold uppercase tracking-wide text-brown-muted">
                 <th className="whitespace-nowrap border-r border-border-warm/80 bg-[#EDF2F8] px-3 py-3 sm:sticky sm:left-0 sm:z-30 sm:shadow-[4px_0_8px_-4px_rgba(34,53,74,0.10)]">
-                  Loan_no
+                  <div className="flex items-center gap-2">
+                    {userRole === "ADMIN" && (
+                      <input
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        onChange={toggleSelectAllVisible}
+                        aria-label="Select all customers on this page"
+                        className="h-3.5 w-3.5 rounded border-border-warm accent-[#0082C8]"
+                      />
+                    )}
+                    <span>Loan_no</span>
+                  </div>
                 </th>
                 <th className="min-w-[175px] whitespace-nowrap px-3 py-3">
                   <button
@@ -419,6 +687,15 @@ export function CustomerListClient({
                 >
                   Overdue
                 </th>
+                <th className="whitespace-nowrap px-2.5 py-3 text-center">
+                  Status
+                </th>
+                <th
+                  className="whitespace-nowrap px-2.5 py-3"
+                  title="PTP (Promise to Pay)"
+                >
+                  PTP
+                </th>
                 <th className="whitespace-nowrap px-2.5 py-3">
                   Assigned To
                 </th>
@@ -431,7 +708,7 @@ export function CustomerListClient({
               {loading ? (
                 <tr>
                   <td
-                    colSpan={10}
+                    colSpan={12}
                     className="px-4 py-12 text-center text-sm text-brown-muted"
                   >
                     Loading customer records...
@@ -439,7 +716,7 @@ export function CustomerListClient({
                 </tr>
               ) : customers.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="px-4 py-14 text-center">
+                  <td colSpan={12} className="px-4 py-14 text-center">
                     <div className="mx-auto flex max-w-sm flex-col items-center">
                       <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-cream-soft text-brown-muted">
                         <Users className="h-5 w-5" />
@@ -475,6 +752,19 @@ export function CustomerListClient({
                   >
                     <td className="whitespace-nowrap border-r border-border-warm/80 bg-white px-3 py-2.5 align-middle font-medium text-brown tabular-nums transition group-hover:bg-[#F3F8FC] sm:sticky sm:left-0 sm:z-10 sm:shadow-[4px_0_8px_-4px_rgba(34,53,74,0.10)]">
                       <div className="inline-flex items-center gap-1.5">
+                        {userRole === "ADMIN" && (
+                          <input
+                            type="checkbox"
+                            checked={selectedCustomerIds.includes(c.id)}
+                            onChange={(e) => {
+                              e.stopPropagation();
+                              toggleCustomerSelected(c.id);
+                            }}
+                            onClick={(e) => e.stopPropagation()}
+                            aria-label={`Select ${c.customerName}`}
+                            className="h-3.5 w-3.5 rounded border-border-warm accent-[#0082C8]"
+                          />
+                        )}
                         <span className="whitespace-nowrap">{c.loanNumber}</span>
                         {c.customerType && (
                           <span
@@ -548,14 +838,96 @@ export function CustomerListClient({
                     <td className="whitespace-nowrap px-2.5 py-2.5 text-right align-middle text-brown tabular-nums">
                       {formatCurrency(c.totalAmountOverdue)}
                     </td>
-                    <td className="max-w-[130px] whitespace-nowrap px-2.5 py-2.5 align-middle">
-                      {c.assignedToName ? (
-                        <span
-                          className="inline-flex max-w-[120px] truncate rounded-full border border-olive-border bg-olive-soft px-2 py-0.5 text-[11px] font-medium text-brown"
-                          title={c.assignedToName}
-                        >
-                          {c.assignedToName}
+                    <td className="whitespace-nowrap px-2.5 py-2.5 text-center align-middle">
+                      {(() => {
+                        const meta = statusBadgeMeta(c.colourStatus || "WHITE");
+                        return (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${meta.cls}`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${meta.dot}`}
+                            />
+                            {meta.label}
+                          </span>
+                        );
+                      })()}
+                    </td>
+                    <td className="whitespace-nowrap px-2.5 py-2.5 align-middle text-xs tabular-nums text-brown">
+                      {c.ptpDate ? (
+                        <span className="font-medium text-red-700">
+                          {formatPtpShort(c.ptpDate)}
                         </span>
+                      ) : (
+                        <span className="text-brown-muted">—</span>
+                      )}
+                    </td>
+                    <td
+                      className="max-w-[160px] px-2.5 py-2.5 align-middle"
+                      onClick={(e) => {
+                        if (userRole === "ADMIN") {
+                          e.stopPropagation();
+                          openSingleAssign(c);
+                        }
+                      }}
+                    >
+                      {userRole === "ADMIN" ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openSingleAssign(c);
+                          }}
+                          title={
+                            c.assignedUsers.length > 0
+                              ? `Assigned to: ${c.assignedUsers.map((u) => u.name).join(", ")} (click to edit)`
+                              : "Click to assign staff users"
+                          }
+                          className="flex max-w-full flex-wrap items-center gap-1 rounded-md px-1 py-0.5 text-left transition hover:bg-olive-soft"
+                        >
+                          {c.assignedUsers.length === 0 ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-brown-muted hover:text-[#0082C8]">
+                              <UserPlus className="h-3 w-3" />
+                              Assign
+                            </span>
+                          ) : (
+                            <>
+                              {c.assignedUsers.slice(0, 2).map((u) => (
+                                <span
+                                  key={u.id}
+                                  className="inline-flex max-w-[110px] truncate rounded-full border border-olive-border bg-olive-soft px-2 py-0.5 text-[11px] font-medium text-brown"
+                                >
+                                  {u.name}
+                                </span>
+                              ))}
+                              {c.assignedUsers.length > 2 && (
+                                <span className="inline-flex rounded-full bg-[#22354A] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                                  +{c.assignedUsers.length - 2}
+                                </span>
+                              )}
+                            </>
+                          )}
+                        </button>
+                      ) : c.assignedUsers.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {c.assignedUsers.slice(0, 2).map((u) => (
+                            <span
+                              key={u.id}
+                              className="inline-flex max-w-[110px] truncate rounded-full border border-olive-border bg-olive-soft px-2 py-0.5 text-[11px] font-medium text-brown"
+                              title={u.name}
+                            >
+                              {u.name}
+                            </span>
+                          ))}
+                          {c.assignedUsers.length > 2 && (
+                            <span
+                              className="inline-flex rounded-full bg-[#22354A] px-1.5 py-0.5 text-[10px] font-semibold text-white"
+                              title={c.assignedUsers.map((u) => u.name).join(", ")}
+                            >
+                              +{c.assignedUsers.length - 2}
+                            </span>
+                          )}
+                        </div>
                       ) : (
                         <span className="text-[11px] text-brown-muted">
                           Unassigned
@@ -663,6 +1035,162 @@ export function CustomerListClient({
             fetchCustomers();
           }}
         />
+      )}
+
+      {/* Manual Customer-Wise Multi-User Assignment Modal (ADMIN only) */}
+      {userRole === "ADMIN" && assignModalTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#22354A]/45 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md overflow-hidden rounded-xl border border-border-warm bg-white shadow-xl">
+            <div className="flex items-start justify-between gap-2 border-b border-border-warm px-5 py-3.5">
+              <div>
+                <h3 className="text-sm font-semibold text-[#22354A]">
+                  {assignModalTarget.mode === "single"
+                    ? "Assign Staff Users"
+                    : `Bulk Assign (${selectedCustomerIds.length} Customers)`}
+                </h3>
+                <p className="mt-0.5 text-xs text-brown-muted">
+                  {assignModalTarget.mode === "single" &&
+                  assignModalTarget.customer
+                    ? `${assignModalTarget.customer.loanNumber} — ${assignModalTarget.customer.customerName}`
+                    : "Select staff users and action to apply."}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAssignModalTarget(null)}
+                className="rounded-lg p-1 text-brown-muted hover:bg-cream-soft"
+                aria-label="Close assignment dialog"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 p-5">
+              {assignModalTarget.mode === "bulk" && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#22354A]">
+                    Action
+                  </label>
+                  <select
+                    value={bulkMode}
+                    onChange={(e) =>
+                      setBulkMode(e.target.value as "add" | "replace" | "remove")
+                    }
+                    className="h-9 w-full rounded-lg border border-border-warm bg-white px-3 text-xs text-[#22354A] focus:border-[#0082C8] focus:outline-none"
+                  >
+                    <option value="add">Add selected users (keep existing)</option>
+                    <option value="replace">Replace existing assignments</option>
+                    <option value="remove">Remove selected users</option>
+                  </select>
+                </div>
+              )}
+
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-brown-muted" />
+                <input
+                  type="text"
+                  value={assignSearch}
+                  onChange={(e) => setAssignSearch(e.target.value)}
+                  placeholder="Search active STAFF users..."
+                  className="h-9 w-full rounded-lg border border-border-warm bg-cream/40 pl-8 pr-3 text-xs text-[#22354A] placeholder:text-[#94A3B8] focus:border-[#0082C8] focus:outline-none"
+                />
+              </div>
+
+              {assignSelectedUserIds.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {assignSelectedUserIds.map((uid) => {
+                    const u = assignableStaff.find((item) => item.id === uid);
+                    if (!u) return null;
+                    return (
+                      <span
+                        key={uid}
+                        className="inline-flex items-center gap-1 rounded-full border border-olive-border bg-olive-soft px-2.5 py-0.5 text-[11px] font-medium text-[#22354A]"
+                      >
+                        {u.name}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAssignSelectedUserIds((prev) =>
+                              prev.filter((id) => id !== uid)
+                            )
+                          }
+                          className="rounded-full p-0.5 text-[#0082C8] hover:bg-white/70"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="max-h-56 overflow-y-auto rounded-lg border border-border-warm p-1">
+                {filteredAssignableUsers.length === 0 ? (
+                  <p className="px-3 py-5 text-center text-xs text-brown-muted">
+                    {assignableStaff.length === 0
+                      ? "No active STAFF users yet. Create STAFF users in Settings → User Management."
+                      : "No matching STAFF users found."}
+                  </p>
+                ) : (
+                  filteredAssignableUsers.map((u) => {
+                    const checked = assignSelectedUserIds.includes(u.id);
+                    return (
+                      <label
+                        key={u.id}
+                        className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs hover:bg-olive-soft/60"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setAssignSelectedUserIds((prev) =>
+                                prev.includes(u.id)
+                                  ? prev.filter((id) => id !== u.id)
+                                  : [...prev, u.id]
+                              )
+                            }
+                            className="h-4 w-4 rounded border-border-warm accent-[#0082C8]"
+                          />
+                          <div>
+                            <div className="font-semibold text-[#22354A]">
+                              {u.name}
+                            </div>
+                            <div className="text-[11px] text-brown-muted">
+                              {u.email}
+                            </div>
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-border-warm bg-cream/40 px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setAssignModalTarget(null)}
+                className="rounded-lg border border-border-warm bg-white px-3.5 py-1.5 text-xs font-medium text-brown hover:bg-cream-soft"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingAssignment}
+                onClick={() => void handleSaveAssignment()}
+                className="rounded-lg bg-[#0082C8] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#006EA9] disabled:opacity-60"
+              >
+                {savingAssignment ? "Saving..." : "Save Assignments"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       <Toast toast={toast} onClose={() => setToast(null)} />

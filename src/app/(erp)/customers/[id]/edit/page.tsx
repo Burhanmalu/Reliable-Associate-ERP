@@ -20,7 +20,10 @@ export default async function EditCustomerPage({
     prisma.customer.findUnique({
       where: { id },
       include: {
-        assignedTo: { select: { name: true, email: true } },
+        assignments: {
+          orderBy: { user: { name: "asc" } },
+          select: { user: { select: { id: true, name: true, email: true } } },
+        },
         references: { orderBy: { referenceNumber: "asc" } },
         _count: { select: { feedbacks: true } },
       },
@@ -39,24 +42,25 @@ export default async function EditCustomerPage({
 
   if (!customer) notFound();
 
-  // Strict server-side access control: STAFF can only edit customers assigned to them
+  // Strict server-side access control: STAFF can only edit explicitly assigned customers
   if (
     session.role === "STAFF" &&
-    customer.assignedToUserId !== session.userId
+    !customer.assignments.some((a) => a.user.id === session.userId)
   ) {
     redirect("/customers");
   }
 
   const ref1 = customer.references.find((r) => r.referenceNumber === 1);
   const ref2 = customer.references.find((r) => r.referenceNumber === 2);
+  const assignedUsers = customer.assignments.map((a) => a.user);
 
   return (
     <CustomerForm
       mode="edit"
       userRole={session.role}
       assignedToLabel={
-        customer.assignedTo
-          ? `${customer.assignedTo.name} (${customer.assignedTo.email})`
+        assignedUsers.length > 0
+          ? assignedUsers.map((u) => u.name).join(", ")
           : "Unassigned"
       }
       branches={branches}

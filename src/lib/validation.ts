@@ -84,56 +84,28 @@ export const branchSchema = z.object({
     .max(100, "Branch name is too long."),
 });
 
-export const createUserSchema = z
-  .object({
-    name: z.string().trim().min(2, "Name must be at least 2 characters.").max(100),
-    email: z.string().trim().email("Enter a valid email address."),
-    password: z
-      .string()
-      .min(8, "Password must be at least 8 characters.")
-      .max(100),
-    role: z.enum(["ADMIN", "STAFF"]),
-    branchIds: z.array(z.string().trim().min(1)).optional().default([]),
-  })
-  .superRefine((data, ctx) => {
-    if (data.role === "STAFF" && (!data.branchIds || data.branchIds.length === 0)) {
-      ctx.addIssue({
-        code: "custom",
-        message: "Select at least one assigned branch for STAFF users.",
-        path: ["branchIds"],
-      });
-    }
-  });
+export const createUserSchema = z.object({
+  name: z.string().trim().min(2, "Name must be at least 2 characters.").max(100),
+  email: z.string().trim().email("Enter a valid email address."),
+  password: z
+    .string()
+    .min(8, "Password must be at least 8 characters.")
+    .max(100),
+  role: z.enum(["ADMIN", "STAFF"]),
+});
 
-export const updateUserSchema = z
-  .object({
-    name: z.string().trim().min(2, "Name must be at least 2 characters.").max(100),
-    email: z.string().trim().email("Enter a valid email address."),
-    role: z.enum(["ADMIN", "STAFF"]),
-    password: z
-      .string()
-      .min(8, "Password must be at least 8 characters.")
-      .max(100)
-      .optional()
-      .or(z.literal("")),
-    isActive: z.boolean().optional(),
-    branchIds: z.array(z.string().trim().min(1)).optional(),
-    reassignCustomers: z.boolean().optional().default(false),
-  })
-  .superRefine((data, ctx) => {
-    if (
-      data.role === "STAFF" &&
-      data.isActive !== false &&
-      data.branchIds !== undefined &&
-      data.branchIds.length === 0
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        message: "Select at least one assigned branch for STAFF users.",
-        path: ["branchIds"],
-      });
-    }
-  });
+export const updateUserSchema = z.object({
+  name: z.string().trim().min(2, "Name must be at least 2 characters.").max(100),
+  email: z.string().trim().email("Enter a valid email address."),
+  role: z.enum(["ADMIN", "STAFF"]),
+  password: z
+    .string()
+    .min(8, "Password must be at least 8 characters.")
+    .max(100)
+    .optional()
+    .or(z.literal("")),
+  isActive: z.boolean().optional(),
+});
 
 export const changePasswordSchema = z
   .object({

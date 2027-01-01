@@ -17,8 +17,6 @@ import {
   X,
   Check,
   Download,
-  Search,
-  ChevronDown,
   Power,
 } from "lucide-react";
 import { ConfirmModal } from "@/components/ConfirmModal";
@@ -39,11 +37,6 @@ interface BranchItem {
   customerCount: number;
 }
 
-interface UserBranchSummary {
-  id: string;
-  branchName: string;
-}
-
 interface UserItem {
   id: string;
   name: string;
@@ -51,7 +44,6 @@ interface UserItem {
   role: "ADMIN" | "STAFF";
   isActive: boolean;
   createdAt: string;
-  assignedBranches: UserBranchSummary[];
   assignedCustomerCount: number;
 }
 
@@ -126,13 +118,9 @@ export function SettingsClient({
     role: "STAFF" as "ADMIN" | "STAFF",
     password: "",
     isActive: true,
-    branchIds: [] as string[],
   });
-  const [branchDropdownOpen, setBranchDropdownOpen] = useState(false);
-  const [branchSearch, setBranchSearch] = useState("");
   const [userFormError, setUserFormError] = useState<string | null>(null);
   const [savingUser, setSavingUser] = useState(false);
-  const [confirmReassignOpen, setConfirmReassignOpen] = useState(false);
   const [deleteUserTarget, setDeleteUserTarget] = useState<UserItem | null>(
     null
   );
@@ -322,12 +310,8 @@ export function SettingsClient({
       role: "STAFF",
       password: "",
       isActive: true,
-      branchIds: [],
     });
-    setBranchSearch("");
-    setBranchDropdownOpen(false);
     setUserFormError(null);
-    setConfirmReassignOpen(false);
     setUserModalOpen(true);
   };
 
@@ -339,43 +323,13 @@ export function SettingsClient({
       role: u.role,
       password: "",
       isActive: u.isActive,
-      branchIds: u.assignedBranches.map((b) => b.id),
     });
-    setBranchSearch("");
-    setBranchDropdownOpen(false);
     setUserFormError(null);
-    setConfirmReassignOpen(false);
     setUserModalOpen(true);
   };
 
-  const toggleBranchSelection = (branchId: string) => {
-    setUserFormError(null);
-    setUserForm((prev) => ({
-      ...prev,
-      branchIds: prev.branchIds.includes(branchId)
-        ? prev.branchIds.filter((id) => id !== branchId)
-        : [...prev.branchIds, branchId],
-    }));
-  };
-
-  const branchesChangedForEdit = (u: UserItem | null, nextIds: string[]) => {
-    if (!u) return false;
-    const prevSet = new Set(u.assignedBranches.map((b) => b.id));
-    if (prevSet.size !== nextIds.length) return true;
-    return nextIds.some((id) => !prevSet.has(id));
-  };
-
-  const selectedBranchesCustomerCount = branches
-    .filter((b) => userForm.branchIds.includes(b.id))
-    .reduce((sum, b) => sum + b.customerCount, 0);
-
-  const filteredBranchesForSelect = branchSearch.trim()
-    ? branches.filter((b) =>
-        b.branchName.toLowerCase().includes(branchSearch.trim().toLowerCase())
-      )
-    : branches;
-
-  const submitUserSave = async (reassignCustomers: boolean) => {
+  const handleSaveUser = async (e: React.FormEvent) => {
+    e.preventDefault();
     setSavingUser(true);
     setUserFormError(null);
     try {
@@ -386,10 +340,7 @@ export function SettingsClient({
       const res = await fetch(endpoint, {
         method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...userForm,
-          reassignCustomers,
-        }),
+        body: JSON.stringify(userForm),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -401,63 +352,20 @@ export function SettingsClient({
         setUsers((prev) =>
           prev.map((u) => (u.id === editingUser.id ? data.user : u))
         );
-        const reassignedNote =
-          data.reassignedCount > 0
-            ? ` ${data.reassignedCount} customer(s) reassigned.`
-            : "";
-        setToast({
-          type: "success",
-          text: `User updated.${reassignedNote}`,
-        });
+        setToast({ type: "success", text: "User updated." });
       } else {
         setUsers((prev) => [data.user, ...prev]);
-        const reassignedNote =
-          data.reassignedCount > 0
-            ? ` ${data.reassignedCount} existing customer(s) automatically assigned.`
-            : "";
         setToast({
           type: "success",
-          text: `User created.${reassignedNote}`,
+          text: "User created. Assign customers manually from the Customers page.",
         });
       }
-      setConfirmReassignOpen(false);
       setUserModalOpen(false);
     } catch {
       setToast({ type: "error", text: "Network error while saving user." });
     } finally {
       setSavingUser(false);
     }
-  };
-
-  const handleSaveUser = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setUserFormError(null);
-
-    if (
-      userForm.role === "STAFF" &&
-      userForm.isActive &&
-      userForm.branchIds.length === 0
-    ) {
-      setUserFormError(
-        "Select at least one assigned branch for STAFF users."
-      );
-      return;
-    }
-
-    // When editing an existing user and assigned branches changed (or role switched to STAFF),
-    // ask for explicit confirmation before reassigning existing customers.
-    if (
-      editingUser &&
-      userForm.role === "STAFF" &&
-      userForm.branchIds.length > 0 &&
-      (branchesChangedForEdit(editingUser, userForm.branchIds) ||
-        editingUser.role !== "STAFF")
-    ) {
-      setConfirmReassignOpen(true);
-      return;
-    }
-
-    await submitUserSave(!editingUser && userForm.role === "STAFF");
   };
 
   const handleToggleUserActive = async (u: UserItem) => {
@@ -472,8 +380,6 @@ export function SettingsClient({
           email: u.email,
           role: u.role,
           isActive: !u.isActive,
-          branchIds: u.assignedBranches.map((b) => b.id),
-          reassignCustomers: false,
         }),
       });
       const data = await res.json();
@@ -840,8 +746,9 @@ export function SettingsClient({
                 User Management
               </h2>
               <p className="mt-0.5 text-xs text-brown-muted">
-                Assign branches to STAFF users to automatically assign matching
-                customers and control branch-based visibility.
+                Create STAFF accounts here. No customers are assigned
+                automatically — assign individual customers from the Customers
+                page.
               </p>
             </div>
             <button
@@ -855,14 +762,13 @@ export function SettingsClient({
           </div>
 
           <div className="overflow-x-auto rounded-lg border border-border-warm">
-            <table className="w-full min-w-[760px] border-collapse text-left text-sm">
+            <table className="w-full min-w-[600px] border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-border-warm bg-cream-soft/70 text-xs font-semibold uppercase tracking-wide text-brown-muted">
                   <th className="px-4 py-2.5">Name</th>
                   <th className="px-4 py-2.5">Email</th>
                   <th className="px-4 py-2.5">Role</th>
-                  <th className="px-4 py-2.5">Assigned Branches</th>
-                  <th className="px-4 py-2.5 text-right">Customer Count</th>
+                  <th className="px-4 py-2.5 text-right">Assigned Customers</th>
                   <th className="px-4 py-2.5 text-right">Actions</th>
                 </tr>
               </thead>
@@ -900,28 +806,6 @@ export function SettingsClient({
                       >
                         {u.role}
                       </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      {u.role === "ADMIN" && u.assignedBranches.length === 0 ? (
-                        <span className="text-xs text-brown-muted">
-                          All Branches
-                        </span>
-                      ) : u.assignedBranches.length === 0 ? (
-                        <span className="text-xs text-brown-muted">
-                          None assigned
-                        </span>
-                      ) : (
-                        <div className="flex flex-wrap gap-1">
-                          {u.assignedBranches.map((b) => (
-                            <span
-                              key={b.id}
-                              className="inline-flex rounded-md border border-olive-border bg-olive-soft px-2 py-0.5 text-[11px] font-medium text-[#22354A]"
-                            >
-                              {b.branchName}
-                            </span>
-                          ))}
-                        </div>
-                      )}
                     </td>
                     <td className="px-4 py-3 text-right font-semibold text-[#22354A] tabular-nums">
                       {u.assignedCustomerCount.toLocaleString("en-IN")}
@@ -1221,7 +1105,7 @@ export function SettingsClient({
                     className={inputCls}
                   >
                     <option value="STAFF">
-                      STAFF (Assigned Branches)
+                      STAFF (Assigned Customers Only)
                     </option>
                     <option value="ADMIN">
                       ADMIN (Full Access)
@@ -1248,153 +1132,13 @@ export function SettingsClient({
                 )}
               </div>
 
-              {/* Assigned Branches Multi-Select */}
-              <div>
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <label className="text-xs font-semibold text-brown">
-                    Assigned Branches{" "}
-                    {userForm.role === "STAFF" ? (
-                      <span className="text-[#9B2C2C]">*</span>
-                    ) : (
-                      <span className="font-normal text-brown-muted">
-                        (Optional for ADMIN)
-                      </span>
-                    )}
-                  </label>
-                  <div className="flex items-center gap-2 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setUserForm((p) => ({
-                          ...p,
-                          branchIds: branches.map((b) => b.id),
-                        }))
-                      }
-                      className="font-medium text-[#0082C8] hover:underline"
-                    >
-                      Select All
-                    </button>
-                    {userForm.branchIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setUserForm((p) => ({ ...p, branchIds: [] }))
-                        }
-                        className="font-medium text-brown-muted hover:underline"
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Selected Branch Removable Tags */}
-                {userForm.branchIds.length > 0 && (
-                  <div className="mb-2 flex flex-wrap gap-1.5">
-                    {userForm.branchIds.map((bid) => {
-                      const b = branches.find((item) => item.id === bid);
-                      if (!b) return null;
-                      return (
-                        <span
-                          key={bid}
-                          className="inline-flex items-center gap-1 rounded-full border border-olive-border bg-olive-soft px-2.5 py-0.5 text-xs font-medium text-[#22354A]"
-                        >
-                          {b.branchName}
-                          <button
-                            type="button"
-                            onClick={() => toggleBranchSelection(bid)}
-                            className="rounded-full p-0.5 text-[#0082C8] hover:bg-white/70"
-                            aria-label={`Remove ${b.branchName}`}
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </span>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Dropdown Toggle */}
-                <button
-                  type="button"
-                  onClick={() => setBranchDropdownOpen((prev) => !prev)}
-                  className="flex min-h-[42px] w-full items-center justify-between rounded-lg border border-border-warm bg-white px-3 py-2 text-left text-sm text-brown hover:border-[#0082C8] focus:outline-none focus:ring-2 focus:ring-[#0082C8]/20"
-                >
-                  <span
-                    className={
-                      userForm.branchIds.length > 0
-                        ? "text-brown font-medium"
-                        : "text-[#94A3B8]"
-                    }
-                  >
-                    {userForm.branchIds.length > 0
-                      ? `${userForm.branchIds.length} branch(es) selected (${selectedBranchesCustomerCount.toLocaleString("en-IN")} customers)`
-                      : "Select assigned branches..."}
-                  </span>
-                  <ChevronDown
-                    className={`h-4 w-4 text-brown-muted transition-transform ${
-                      branchDropdownOpen ? "rotate-180" : ""
-                    }`}
-                  />
-                </button>
-
-                {branchDropdownOpen && (
-                  <div className="mt-1.5 overflow-hidden rounded-lg border border-border-warm bg-white shadow-sm">
-                    <div className="border-b border-border-warm p-2">
-                      <div className="relative">
-                        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-brown-muted" />
-                        <input
-                          type="text"
-                          value={branchSearch}
-                          onChange={(e) => setBranchSearch(e.target.value)}
-                          placeholder="Search branches..."
-                          className="w-full rounded-md border border-border-warm bg-cream/40 py-1.5 pl-8 pr-2.5 text-xs text-brown placeholder:text-[#94A3B8] focus:border-[#0082C8] focus:outline-none"
-                        />
-                      </div>
-                    </div>
-                    <div className="max-h-48 overflow-y-auto p-1">
-                      {filteredBranchesForSelect.length === 0 ? (
-                        <div className="px-3 py-3 text-center text-xs text-brown-muted">
-                          No branches found.
-                        </div>
-                      ) : (
-                        filteredBranchesForSelect.map((b) => {
-                          const checked = userForm.branchIds.includes(b.id);
-                          return (
-                            <label
-                              key={b.id}
-                              className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs hover:bg-olive-soft/60"
-                            >
-                              <div className="flex items-center gap-2">
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={() => toggleBranchSelection(b.id)}
-                                  className="h-4 w-4 rounded border-border-warm accent-[#0082C8]"
-                                />
-                                <span className="font-medium text-[#22354A]">
-                                  {b.branchName}
-                                </span>
-                              </div>
-                              <span className="text-[11px] text-brown-muted tabular-nums">
-                                {b.customerCount}
-                              </span>
-                            </label>
-                          );
-                        })
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {userForm.role === "STAFF" && userForm.branchIds.length > 0 && (
-                  <p className="mt-1.5 text-[11px] text-brown-muted">
-                    {!editingUser
-                      ? `Creating this staff member will automatically assign ${selectedBranchesCustomerCount.toLocaleString("en-IN")} existing customer(s) in the selected branch(es).`
-                      : `Selected branch(es) currently contain ${selectedBranchesCustomerCount.toLocaleString("en-IN")} customer(s). You will be asked to confirm reassignment on save.`}
-                  </p>
-                )}
-              </div>
+              {userForm.role === "STAFF" && !editingUser && (
+                <p className="rounded-lg border border-olive-border bg-olive-soft/60 px-3 py-2 text-xs text-[#22354A]">
+                  No customers will be assigned automatically. After creating
+                  this account, assign specific customers from the{" "}
+                  <strong>Customers</strong> page.
+                </p>
+              )}
 
               <div>
                 <label className={labelCls}>
@@ -1437,21 +1181,6 @@ export function SettingsClient({
           </div>
         </div>
       )}
-
-      {/* Confirmation Modal for Reassigning Customers When Editing Branches */}
-      <ConfirmModal
-        open={confirmReassignOpen}
-        title="Confirm Customer Reassignment"
-        description={
-          editingUser
-            ? `Updating ${userForm.name}'s assigned branches (${userForm.branchIds.length} selected) will affect approximately ${selectedBranchesCustomerCount.toLocaleString("en-IN")} existing customer(s). Do you want to reassign all customers in these selected branches to ${userForm.name}?`
-            : ""
-        }
-        confirmLabel="Save & Reassign Customers"
-        loading={savingUser}
-        onConfirm={() => void submitUserSave(true)}
-        onCancel={() => setConfirmReassignOpen(false)}
-      />
 
       <ConfirmModal
         open={Boolean(deleteBranchTarget)}

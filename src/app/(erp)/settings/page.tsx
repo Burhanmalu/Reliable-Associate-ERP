@@ -27,16 +27,21 @@ export default async function SettingsPage() {
         })
       : prisma.branch.findMany({
           where: {
-            OR: [
-              { assignedUsers: { some: { userId: session.userId } } },
-              { customers: { some: { assignedToUserId: session.userId } } },
-            ],
+            customers: {
+              some: {
+                assignments: { some: { userId: session.userId } },
+              },
+            },
           },
           orderBy: { branchName: "asc" },
           include: {
             _count: {
               select: {
-                customers: { where: { assignedToUserId: session.userId } },
+                customers: {
+                  where: {
+                    assignments: { some: { userId: session.userId } },
+                  },
+                },
               },
             },
           },
@@ -51,14 +56,8 @@ export default async function SettingsPage() {
             role: true,
             isActive: true,
             createdAt: true,
-            assignedBranches: {
-              orderBy: { branch: { branchName: "asc" } },
-              select: {
-                branch: { select: { id: true, branchName: true } },
-              },
-            },
             _count: {
-              select: { assignedCustomers: true },
+              select: { customerAssignments: true },
             },
           },
         })
@@ -94,8 +93,7 @@ export default async function SettingsPage() {
         role: u.role,
         isActive: u.isActive,
         createdAt: u.createdAt.toISOString(),
-        assignedBranches: u.assignedBranches.map((ab) => ab.branch),
-        assignedCustomerCount: u._count.assignedCustomers,
+        assignedCustomerCount: u._count.customerAssignments,
       }))}
     />
   );

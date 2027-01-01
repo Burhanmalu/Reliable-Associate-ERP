@@ -519,20 +519,11 @@ export async function analyzeSmartImport(
     return cleanExcelText(raw);
   };
 
-  const [setting, branches, users, userBranches] = await Promise.all([
+  const [setting, branches, users] = await Promise.all([
     prisma.companySetting.findUnique({ where: { id: "default" } }),
     prisma.branch.findMany(),
     prisma.user.findMany({
       select: { id: true, name: true, email: true, role: true, isActive: true },
-    }),
-    prisma.userBranch.findMany({
-      where: {
-        user: { role: "STAFF", isActive: true },
-      },
-      select: {
-        branchId: true,
-        user: { select: { id: true, name: true } },
-      },
     }),
   ]);
 
@@ -543,16 +534,6 @@ export async function analyzeSmartImport(
       id: b.id,
       name: b.branchName,
     });
-  }
-
-  // Group active STAFF users by branchId for deterministic auto-assignment
-  const staffByBranchId = new Map<string, Array<{ id: string; name: string }>>();
-  for (const ub of userBranches) {
-    const list = staffByBranchId.get(ub.branchId) || [];
-    if (!list.some((u) => u.id === ub.user.id)) {
-      list.push(ub.user);
-    }
-    staffByBranchId.set(ub.branchId, list);
   }
 
   const userByKey = new Map<string, { id: string; name: string; isActive: boolean }>();
@@ -860,20 +841,8 @@ let totalNonEmptyRows = 0;
       ? branchByName.get(branchName.toLowerCase().trim())
       : undefined;
 
-    // Auto-assign NEW customers when Excel Assigned To is blank:
-    // ONLY auto-assign when EXACTLY 1 active STAFF user is assigned to the branch.
-    // Never randomly pick when multiple staff share the same branch.
-    let multipleStaffConflict = false;
-    if (!existing && !assignedToUserId && branchMatch) {
-      const candidates = staffByBranchId.get(branchMatch.id) || [];
-      if (candidates.length === 1) {
-        assignedToUserId = candidates[0].id;
-        assignedToName = candidates[0].name;
-      } else if (candidates.length > 1) {
-        multipleStaffConflict = true;
-      }
-    }
-
+    // Manual customer-wise assignment model:
+    // NEVER automatically assign customers based on branch during Excel import.
     const feedbackText = getStr(row, "feedback") || null;
 
     const parsed: ParsedValidRow = {
@@ -1052,9 +1021,7 @@ let totalNonEmptyRows = 0;
         customerName: parsed.customerName || parsed.loanNumber,
         mobile: parsed.phoneNumber || "—",
         branchName: parsed.branchName || "Unassigned",
-        assignedTo:
-          parsed.assignedToName ||
-          (multipleStaffConflict ? "Unassigned (multiple staff)" : null),
+        assignedTo: parsed.assignedToName,
         feedbackPreview: parsed.feedback,
       });
       pushDiagnostic(rowNum, loanNumber, row, "NEW", "Ready to create");

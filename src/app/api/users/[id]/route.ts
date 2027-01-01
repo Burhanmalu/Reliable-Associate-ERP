@@ -11,16 +11,8 @@ const userSelect = {
   role: true,
   isActive: true,
   createdAt: true,
-  assignedBranches: {
-    orderBy: { branch: { branchName: "asc" as const } },
-    select: {
-      branch: {
-        select: { id: true, branchName: true },
-      },
-    },
-  },
   _count: {
-    select: { assignedCustomers: true },
+    select: { customerAssignments: true },
   },
 };
 
@@ -31,8 +23,7 @@ function formatUserResponse(u: {
   role: "ADMIN" | "STAFF";
   isActive: boolean;
   createdAt: Date;
-  assignedBranches: Array<{ branch: { id: string; branchName: string } }>;
-  _count: { assignedCustomers: number };
+  _count: { customerAssignments: number };
 }) {
   return {
     id: u.id,
@@ -41,8 +32,7 @@ function formatUserResponse(u: {
     role: u.role,
     isActive: u.isActive,
     createdAt: u.createdAt,
-    assignedBranches: u.assignedBranches.map((ab) => ab.branch),
-    assignedCustomerCount: u._count.assignedCustomers,
+    assignedCustomerCount: u._count.customerAssignments,
   };
 }
 
@@ -97,24 +87,6 @@ export async function PATCH(
       );
     }
 
-    const branchIdsProvided = parsed.data.branchIds !== undefined;
-    const uniqueBranchIds = branchIdsProvided
-      ? Array.from(new Set(parsed.data.branchIds))
-      : undefined;
-
-    if (uniqueBranchIds && uniqueBranchIds.length > 0) {
-      const validBranches = await prisma.branch.findMany({
-        where: { id: { in: uniqueBranchIds } },
-        select: { id: true },
-      });
-      if (validBranches.length !== uniqueBranchIds.length) {
-        return NextResponse.json(
-          { error: "One or more selected branches do not exist." },
-          { status: 400 }
-        );
-      }
-    }
-
     const updateData: {
       name: string;
       email: string;
@@ -135,55 +107,16 @@ export async function PATCH(
       updateData.passwordHash = await bcrypt.hash(parsed.data.password, 12);
     }
 
-    const result = await prisma.$transaction(async (tx) => {
-      await tx.user.update({
-        where: { id },
-        data: updateData,
-      });
-
-      if (uniqueBranchIds !== undefined) {
-        await tx.userBranch.deleteMany({
-          where: { userId: id },
-        });
-        if (uniqueBranchIds.length > 0) {
-          await tx.userBranch.createMany({
-            data: uniqueBranchIds.map((branchId) => ({
-              userId: id,
-              branchId,
-            })),
-            skipDuplicates: true,
-          });
-        }
-      }
-
-      let reassignedCount = 0;
-      if (
-        parsed.data.reassignCustomers &&
-        parsed.data.role === "STAFF" &&
-        uniqueBranchIds &&
-        uniqueBranchIds.length > 0
-      ) {
-        const updateRes = await tx.customer.updateMany({
-          where: { branchId: { in: uniqueBranchIds } },
-          data: { assignedToUserId: id },
-        });
-        reassignedCount = updateRes.count;
-      }
-
-      const fullUser = await tx.user.findUniqueOrThrow({
-        where: { id },
-        select: userSelect,
-      });
-
-      return { fullUser, reassignedCount };
+    // Never automatically assign or reassign customers when updating user details.
+    const updated = await prisma.user.update({
+      where: { id },
+      data: updateData,
+      select: userSelect,
     });
 
-    return NextResponse.json({
-      user: formatUserResponse(result.fullUser),
-      reassignedCount: result.reassignedCount,
-    });
+    return NextResponse.json({ user: formatUserResponse(updated) });
   } catch (err) {
-    console.error("Update user error:", err);
+    console.error("Update user error:", err instanceof Error ? err.name : "Unknown");
     return NextResponse.json(
       { error: "Failed to update user." },
       { status: 500 }
@@ -210,7 +143,7 @@ export async function DELETE(
     await prisma.user.delete({ where: { id } });
     return NextResponse.json({ success: true });
   } catch (err) {
-    console.error("Delete user error:", err);
+    console.error("Delete user error:", err instanceof Error ? err.name : "Unknown");
     return NextResponse.json(
       { error: "Failed to delete user." },
       { status: 500 }

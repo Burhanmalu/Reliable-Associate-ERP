@@ -17,7 +17,10 @@ export async function GET(
     where: { id },
     include: {
       branch: { select: { id: true, branchName: true } },
-      assignedTo: { select: { id: true, name: true, email: true } },
+      assignments: {
+        orderBy: { user: { name: "asc" } },
+        select: { user: { select: { id: true, name: true, email: true } } },
+      },
       references: { orderBy: { referenceNumber: "asc" } },
       feedbacks: {
         orderBy: [{ feedbackDate: "desc" }, { createdAt: "desc" }],
@@ -29,10 +32,10 @@ export async function GET(
     return NextResponse.json({ error: "Customer not found." }, { status: 404 });
   }
 
-  // Strict backend enforcement: STAFF can only view customers assigned to them
+  // Strict backend enforcement: STAFF can only view explicitly assigned customers
   if (
     auth.session.role === "STAFF" &&
-    customer.assignedToUserId !== auth.session.userId
+    !customer.assignments.some((a) => a.user.id === auth.session.userId)
   ) {
     return NextResponse.json(
       { error: "Forbidden: You do not have access to this customer." },
@@ -43,6 +46,7 @@ export async function GET(
   return NextResponse.json({
     customer: {
       ...customer,
+      assignedUsers: customer.assignments.map((a) => a.user),
       pos: customer.pos !== null ? Number(customer.pos) : null,
       emi: Number(customer.emi),
       totalAmountOverdue:
@@ -78,16 +82,21 @@ export async function PATCH(
   try {
     const existing = await prisma.customer.findUnique({
       where: { id },
-      select: { id: true, photoUrl: true, assignedToUserId: true },
+      select: {
+        id: true,
+        photoUrl: true,
+        assignedToUserId: true,
+        assignments: { select: { userId: true } },
+      },
     });
     if (!existing) {
       return NextResponse.json({ error: "Customer not found." }, { status: 404 });
     }
 
-    // Strict backend enforcement: STAFF can only edit customers assigned to them
+    // Strict backend enforcement: STAFF can only edit explicitly assigned customers
     if (
       auth.session.role === "STAFF" &&
-      existing.assignedToUserId !== auth.session.userId
+      !existing.assignments.some((a) => a.userId === auth.session.userId)
     ) {
       return NextResponse.json(
         { error: "Forbidden: You do not have permission to edit this customer." },
@@ -344,16 +353,21 @@ export async function DELETE(
   try {
     const existing = await prisma.customer.findUnique({
       where: { id },
-      select: { id: true, photoUrl: true, assignedToUserId: true },
+      select: {
+        id: true,
+        photoUrl: true,
+        assignedToUserId: true,
+        assignments: { select: { userId: true } },
+      },
     });
     if (!existing) {
       return NextResponse.json({ error: "Customer not found." }, { status: 404 });
     }
 
-    // Strict backend enforcement: STAFF can only edit customers assigned to them
+    // Strict backend enforcement: STAFF can only edit explicitly assigned customers
     if (
       auth.session.role === "STAFF" &&
-      existing.assignedToUserId !== auth.session.userId
+      !existing.assignments.some((a) => a.userId === auth.session.userId)
     ) {
       return NextResponse.json(
         { error: "Forbidden: You do not have permission to edit this customer." },

@@ -11,16 +11,8 @@ const userSelect = {
   role: true,
   isActive: true,
   createdAt: true,
-  assignedBranches: {
-    orderBy: { branch: { branchName: "asc" as const } },
-    select: {
-      branch: {
-        select: { id: true, branchName: true },
-      },
-    },
-  },
   _count: {
-    select: { assignedCustomers: true },
+    select: { customerAssignments: true },
   },
 };
 
@@ -31,8 +23,7 @@ function formatUserResponse(u: {
   role: "ADMIN" | "STAFF";
   isActive: boolean;
   createdAt: Date;
-  assignedBranches: Array<{ branch: { id: string; branchName: string } }>;
-  _count: { assignedCustomers: number };
+  _count: { customerAssignments: number };
 }) {
   return {
     id: u.id,
@@ -41,8 +32,7 @@ function formatUserResponse(u: {
     role: u.role,
     isActive: u.isActive,
     createdAt: u.createdAt,
-    assignedBranches: u.assignedBranches.map((ab) => ab.branch),
-    assignedCustomerCount: u._count.assignedCustomers,
+    assignedCustomerCount: u._count.customerAssignments,
   };
 }
 
@@ -83,66 +73,27 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const uniqueBranchIds = Array.from(new Set(parsed.data.branchIds || []));
-    if (uniqueBranchIds.length > 0) {
-      const validBranches = await prisma.branch.findMany({
-        where: { id: { in: uniqueBranchIds } },
-        select: { id: true },
-      });
-      if (validBranches.length !== uniqueBranchIds.length) {
-        return NextResponse.json(
-          { error: "One or more selected branches do not exist." },
-          { status: 400 }
-        );
-      }
-    }
-
     const passwordHash = await bcrypt.hash(parsed.data.password, 12);
 
-    const result = await prisma.$transaction(async (tx) => {
-      const created = await tx.user.create({
-        data: {
-          name: parsed.data.name,
-          email,
-          passwordHash,
-          role: parsed.data.role,
-          isActive: true,
-          assignedBranches:
-            uniqueBranchIds.length > 0
-              ? {
-                  create: uniqueBranchIds.map((branchId) => ({ branchId })),
-                }
-              : undefined,
-        },
-        select: { id: true },
-      });
-
-      let reassignedCount = 0;
-      if (parsed.data.role === "STAFF" && uniqueBranchIds.length > 0) {
-        const updateRes = await tx.customer.updateMany({
-          where: { branchId: { in: uniqueBranchIds } },
-          data: { assignedToUserId: created.id },
-        });
-        reassignedCount = updateRes.count;
-      }
-
-      const fullUser = await tx.user.findUniqueOrThrow({
-        where: { id: created.id },
-        select: userSelect,
-      });
-
-      return { fullUser, reassignedCount };
+    // Creating a user ONLY creates the user account.
+    // No customers are ever assigned automatically.
+    const created = await prisma.user.create({
+      data: {
+        name: parsed.data.name,
+        email,
+        passwordHash,
+        role: parsed.data.role,
+        isActive: true,
+      },
+      select: userSelect,
     });
 
     return NextResponse.json(
-      {
-        user: formatUserResponse(result.fullUser),
-        reassignedCount: result.reassignedCount,
-      },
+      { user: formatUserResponse(created) },
       { status: 201 }
     );
   } catch (err) {
-    console.error("Create user error:", err);
+    console.error("Create user error:", err instanceof Error ? err.name : "Unknown");
     return NextResponse.json(
       { error: "Failed to create user." },
       { status: 500 }

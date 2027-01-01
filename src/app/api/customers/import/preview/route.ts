@@ -70,6 +70,7 @@ export async function POST(req: NextRequest) {
       oldCustomers: analysis.oldCustomers,
       newCustomers: analysis.newCustomers,
       errors: analysis.errors,
+      warnings: analysis.warnings,
     });
   } catch (err) {
     if (err instanceof ExcelPasswordError) {

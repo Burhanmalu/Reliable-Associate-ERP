@@ -63,6 +63,16 @@ export interface ImportRowError {
   diagnosticId?: string;
 }
 
+export interface ImportFieldWarning {
+  row: number;
+  loanNumber: string;
+  customerName: string;
+  field: string;
+  originalValue: string;
+  action: "NULL" | "PRESERVED";
+  message: string;
+}
+
 export interface ParsedValidRow {
   row: number;
   loanNumber: string;
@@ -124,6 +134,7 @@ export interface SmartImportAnalysis {
     withChangesCount: number;
     withoutChangesCount: number;
     errorCount: number;
+    warningCount: number;
   };
   diagnostics: {
     unmappedHeaders: string[];
@@ -132,6 +143,7 @@ export interface SmartImportAnalysis {
   oldCustomers: PreviewOldCustomer[];
   newCustomers: PreviewNewCustomer[];
   errors: ImportRowError[];
+  warnings: ImportFieldWarning[];
   parsedByRow: Map<number, ParsedValidRow>;
   dateFormat: string;
 }
@@ -154,7 +166,13 @@ function isNullLikeValue(value: unknown): boolean {
   return NULL_TOKENS.has(cleaned);
 }
 
-function parseExcelNumber(value: unknown): { value: number | null; invalid: boolean } {
+const MAX_PG_INT4 = 2147483647;
+const MAX_PG_DECIMAL_14_2 = 999999999999.99;
+
+export function parseExcelNumber(
+  value: unknown,
+  options?: { isInt?: boolean }
+): { value: number | null; invalid: boolean } {
   if (isNullLikeValue(value)) {
     return { value: null, invalid: false };
   }
@@ -164,6 +182,16 @@ function parseExcelNumber(value: unknown): { value: number | null; invalid: bool
   }
   const num = Number(cleaned);
   if (!Number.isFinite(num) || num < 0) {
+    return { value: null, invalid: true };
+  }
+  if (options?.isInt) {
+    const rounded = Math.round(num);
+    if (!Number.isSafeInteger(rounded) || rounded > MAX_PG_INT4) {
+      return { value: null, invalid: true };
+    }
+    return { value: rounded, invalid: false };
+  }
+  if (num > MAX_PG_DECIMAL_14_2) {
     return { value: null, invalid: true };
   }
   return { value: num, invalid: false };
@@ -184,21 +212,82 @@ const MONTH_NAME_MAP: Record<string, number> = {
   dec: 11, december: 11,
 };
 
-function parseExcelDate(value: unknown): { value: Date | null; invalid: boolean } {
+function isReasonableYear(year: number): boolean {
+  return Number.isInteger(year) && year >= 1900 && year <= 2100;
+}
+
+function makeSafeUtcDate(
+  year: number,
+  month1Based: number,
+  day: number
+): { value: Date | null; invalid: boolean } {
+  if (
+    !isReasonableYear(year) ||
+    month1Based < 1 ||
+    month1Based > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return { value: null, invalid: true };
+  }
+  const date = new Date(Date.UTC(year, month1Based - 1, day));
+  if (
+    Number.isNaN(date.getTime()) ||
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month1Based - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return { value: null, invalid: true };
+  }
+  return { value: date, invalid: false };
+}
+
+function parseExcelSerialDate(
+  serial: number
+): { value: Date | null; invalid: boolean } {
+  // Valid Excel 1900 date serials for years 1900..2099 lie within 1..73050
+  if (!Number.isFinite(serial) || serial < 1 || serial > 73050) {
+    return { value: null, invalid: true };
+  }
+  const parsed = XLSX.SSF.parse_date_code(serial);
+  if (!parsed || !parsed.y || !parsed.m || !parsed.d) {
+    return { value: null, invalid: true };
+  }
+  return makeSafeUtcDate(parsed.y, parsed.m, parsed.d);
+}
+
+export function parseExcelDate(
+  value: unknown,
+  preferredFormat: string = "DD/MM/YYYY"
+): { value: Date | null; invalid: boolean } {
   if (isNullLikeValue(value)) {
     return { value: null, invalid: false };
   }
 
-  if (typeof value === "number" && Number.isFinite(value)) {
-    const parsed = XLSX.SSF.parse_date_code(value);
-    if (parsed && parsed.y && parsed.m && parsed.d) {
-      return { value: new Date(parsed.y, parsed.m - 1, parsed.d), invalid: false };
+  // JavaScript Date object (e.g. from SheetJS cellDates: true)
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime()) || !isReasonableYear(value.getFullYear())) {
+      return { value: null, invalid: true };
     }
-    return { value: null, invalid: true };
+    return makeSafeUtcDate(
+      value.getFullYear(),
+      value.getMonth() + 1,
+      value.getDate()
+    );
+  }
+
+  // Raw Excel numeric serial
+  if (typeof value === "number") {
+    return parseExcelSerialDate(value);
   }
 
   const str = cleanExcelText(value);
   if (!str) return { value: null, invalid: false };
+
+  // Excel serial number stored/formatted as plain numeric string (e.g. "45658")
+  if (/^\d{1,6}(?:\.\d+)?$/.test(str)) {
+    return parseExcelSerialDate(Number(str));
+  }
 
   // DD/MMM/YY or DD/MMM/YYYY (e.g. 30/Jun/22, 11-Feb-19, 01 Mar 2019)
   const dMonY = str.match(/^(\d{1,2})[\/\-\s]([a-zA-Z]{3,9})[\/\-\s](\d{2,4})$/);
@@ -208,61 +297,42 @@ function parseExcelDate(value: unknown): { value: Date | null; invalid: boolean 
     const yearRaw = Number(dMonY[3]);
     const year =
       dMonY[3].length === 2 ? (yearRaw < 50 ? 2000 + yearRaw : 1900 + yearRaw) : yearRaw;
-    if (monthKey in MONTH_NAME_MAP && day >= 1 && day <= 31) {
-      const month = MONTH_NAME_MAP[monthKey];
-      const date = new Date(year, month, day);
-      if (
-        date.getFullYear() === year &&
-        date.getMonth() === month &&
-        date.getDate() === day
-      ) {
-        return { value: date, invalid: false };
-      }
-    }
-    return { value: null, invalid: true };
-  }
-
-  // DD/MM/YYYY or DD-MM-YYYY
-  const dmy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
-  if (dmy) {
-    const day = Number(dmy[1]);
-    const month = Number(dmy[2]);
-    const yearRaw = Number(dmy[3]);
-    const year =
-      dmy[3].length === 2 ? (yearRaw < 50 ? 2000 + yearRaw : 1900 + yearRaw) : yearRaw;
-    if (month < 1 || month > 12 || day < 1 || day > 31) {
+    if (!(monthKey in MONTH_NAME_MAP)) {
       return { value: null, invalid: true };
     }
-    const date = new Date(year, month - 1, day);
-    if (
-      date.getFullYear() !== year ||
-      date.getMonth() !== month - 1 ||
-      date.getDate() !== day
-    ) {
-      return { value: null, invalid: true };
-    }
-    return { value: date, invalid: false };
+    return makeSafeUtcDate(year, MONTH_NAME_MAP[monthKey] + 1, day);
   }
 
-  // YYYY-MM-DD
+  // YYYY-MM-DD or YYYY/MM/DD
   const ymd = str.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
   if (ymd) {
-    const year = Number(ymd[1]);
-    const month = Number(ymd[2]);
-    const day = Number(ymd[3]);
-    if (month < 1 || month > 12 || day < 1 || day > 31) {
-      return { value: null, invalid: true };
-    }
-    const date = new Date(year, month - 1, day);
-    if (Number.isNaN(date.getTime())) return { value: null, invalid: true };
-    return { value: date, invalid: false };
+    return makeSafeUtcDate(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]));
   }
 
+  // Numeric slash/dash date: DD/MM/YYYY or MM/DD/YYYY (respects Settings dateFormat)
+  const slash = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+  if (slash) {
+    const p1 = Number(slash[1]);
+    const p2 = Number(slash[2]);
+    const yearRaw = Number(slash[3]);
+    const year =
+      slash[3].length === 2 ? (yearRaw < 50 ? 2000 + yearRaw : 1900 + yearRaw) : yearRaw;
+    if (preferredFormat === "MM/DD/YYYY") {
+      return makeSafeUtcDate(year, p1, p2);
+    }
+    return makeSafeUtcDate(year, p2, p1);
+  }
+
+  // Fallback native parse only with reasonable year check
   const parsed = new Date(str);
-  if (Number.isNaN(parsed.getTime())) {
+  if (Number.isNaN(parsed.getTime()) || !isReasonableYear(parsed.getFullYear())) {
     return { value: null, invalid: true };
   }
-  return { value: parsed, invalid: false };
+  return makeSafeUtcDate(
+    parsed.getFullYear(),
+    parsed.getMonth() + 1,
+    parsed.getDate()
+  );
 }
 
 export function dateKey(d: Date | null | undefined): string {
@@ -575,6 +645,7 @@ export async function analyzeSmartImport(
   const oldCustomers: PreviewOldCustomer[] = [];
   const newCustomers: PreviewNewCustomer[] = [];
   const errors: ImportRowError[] = [];
+  const warnings: ImportFieldWarning[] = [];
   const parsedByRow = new Map<number, ParsedValidRow>();
   const sampleRows: ImportDiagnosticRow[] = [];
 
@@ -694,32 +765,39 @@ let totalNonEmptyRows = 0;
 
     const existing = existingByLoan.get(loanNumber);
 
-    const phoneNumber = getStr(row, "phoneNumber");
+    const pushFieldWarning = (fieldKey: ImportFieldKey, rawVal: unknown) => {
+      const fieldLabel = getFieldLabel(fieldKey);
+      const formatted = formatOriginalValue(rawVal);
+      const action: "NULL" | "PRESERVED" = existing ? "PRESERVED" : "NULL";
+      const message = existing
+        ? `${fieldLabel} contains an invalid value ("${formatted}"). Existing database value will be preserved.`
+        : `${fieldLabel} contains an invalid value ("${formatted}"). This field will be imported as blank.`;
+      warnings.push({
+        row: rowNum,
+        loanNumber,
+        customerName: customerName || existing?.customerName || "—",
+        field: fieldLabel,
+        originalValue: formatted,
+        action,
+        message,
+      });
+    };
+
+    // ONLY Loan_no is mandatory — invalid optional fields fall back safely to NULL (or preserve existing for OLD)!
+    let phoneNumber = getStr(row, "phoneNumber");
+    if (phoneNumber && !isValidMobile(phoneNumber)) {
+      pushFieldWarning("phoneNumber", getRaw(row, "phoneNumber"));
+      phoneNumber = "";
+    }
+
     const branchName = getStr(row, "branchName");
     const residenceAddress = getStr(row, "residenceAddress");
 
-    // ONLY Loan_no is mandatory — all other fields are optional!
-    if (phoneNumber && !isValidMobile(phoneNumber)) {
-      const reason = "Invalid phone number";
-      errors.push(
-        makeRowError({
-          row: rowNum,
-          loanNumber,
-          customerName: customerName || existing?.customerName,
-          field: getFieldLabel("phoneNumber"),
-          originalValue: getRaw(row, "phoneNumber"),
-          reason,
-        })
-      );
-      pushDiagnostic(rowNum, loanNumber, row, "ERROR", reason);
-      continue;
-    }
-
     const numChecks = {
-      dpd: parseExcelNumber(getRaw(row, "dpd")),
-      totalBounce: parseExcelNumber(getRaw(row, "totalBounce")),
-      noOfEmiReceived: parseExcelNumber(getRaw(row, "noOfEmiReceived")),
-      tenor: parseExcelNumber(getRaw(row, "tenor")),
+      dpd: parseExcelNumber(getRaw(row, "dpd"), { isInt: true }),
+      totalBounce: parseExcelNumber(getRaw(row, "totalBounce"), { isInt: true }),
+      noOfEmiReceived: parseExcelNumber(getRaw(row, "noOfEmiReceived"), { isInt: true }),
+      tenor: parseExcelNumber(getRaw(row, "tenor"), { isInt: true }),
       pos: parseExcelNumber(getRaw(row, "pos")),
       totalAmountOverdue: parseExcelNumber(getRaw(row, "totalAmountOverdue")),
       emiAmountOverdue: parseExcelNumber(getRaw(row, "emiAmountOverdue")),
@@ -729,55 +807,25 @@ let totalNonEmptyRows = 0;
       lastPaymentAmount: parseExcelNumber(getRaw(row, "lastPaymentAmount")),
     };
 
-    const badNum = Object.entries(numChecks).find(([, r]) => r.invalid);
-    if (badNum) {
-      const fieldKey = badNum[0] as ImportFieldKey;
-      const fieldLabel = getFieldLabel(fieldKey);
-      const rawVal = formatOriginalValue(getRaw(row, fieldKey));
-      const reason = `${fieldLabel}: Invalid numeric value "${rawVal}".`;
-      errors.push(
-        makeRowError({
-          row: rowNum,
-          loanNumber,
-          customerName: customerName || existing?.customerName,
-          field: fieldLabel,
-          originalValue: getRaw(row, fieldKey),
-          reason,
-          stage: "DATA_CONVERSION",
-        })
-      );
-      pushDiagnostic(rowNum, loanNumber, row, "ERROR", reason);
-      continue;
+    for (const [k, r] of Object.entries(numChecks)) {
+      if (r.invalid) {
+        pushFieldWarning(k as ImportFieldKey, getRaw(row, k as ImportFieldKey));
+      }
     }
 
     const dateChecks = {
-      dateOfBirth: parseExcelDate(getRaw(row, "dateOfBirth")),
-      disbDate: parseExcelDate(getRaw(row, "disbDate")),
-      emiStartDate: parseExcelDate(getRaw(row, "emiStartDate")),
-      lastEmiDate: parseExcelDate(getRaw(row, "lastEmiDate")),
-      lastPaymentDate: parseExcelDate(getRaw(row, "lastPaymentDate")),
-      feedbackDate: parseExcelDate(getRaw(row, "feedbackDate")),
+      dateOfBirth: parseExcelDate(getRaw(row, "dateOfBirth"), dateFormat),
+      disbDate: parseExcelDate(getRaw(row, "disbDate"), dateFormat),
+      emiStartDate: parseExcelDate(getRaw(row, "emiStartDate"), dateFormat),
+      lastEmiDate: parseExcelDate(getRaw(row, "lastEmiDate"), dateFormat),
+      lastPaymentDate: parseExcelDate(getRaw(row, "lastPaymentDate"), dateFormat),
+      feedbackDate: parseExcelDate(getRaw(row, "feedbackDate"), dateFormat),
     };
 
-    const badDate = Object.entries(dateChecks).find(([, r]) => r.invalid);
-    if (badDate) {
-      const fieldKey = badDate[0] as ImportFieldKey;
-      const fieldLabel = getFieldLabel(fieldKey);
-      const rawVal = formatOriginalValue(getRaw(row, fieldKey));
-      const reason = `${fieldLabel}: Invalid date value "${rawVal}".`;
-      errors.push(
-        makeRowError({
-          row: rowNum,
-          loanNumber,
-          customerName: customerName || existing?.customerName,
-          field: fieldLabel,
-          originalValue: getRaw(row, fieldKey),
-          reason,
-          stage: "DATA_CONVERSION",
-        })
-      );
-      pushDiagnostic(rowNum, loanNumber, row, "ERROR", reason);
-      continue;
+    for (const [k, r] of Object.entries(dateChecks)) {
+      if (r.invalid) {
+        pushFieldWarning(k as ImportFieldKey, getRaw(row, k as ImportFieldKey));
+      }
     }
 
     const assignedToRaw = getStr(row, "assignedTo");
@@ -804,37 +852,15 @@ let totalNonEmptyRows = 0;
       assignedToName = matchedUser.name;
     }
 
-    const ref1Mobile = getStr(row, "reference1Mobile");
-    const ref2Mobile = getStr(row, "reference2Mobile");
+    let ref1Mobile = getStr(row, "reference1Mobile");
+    let ref2Mobile = getStr(row, "reference2Mobile");
     if (ref1Mobile && !isValidMobile(ref1Mobile)) {
-      const reason = "Invalid phone number";
-      errors.push(
-        makeRowError({
-          row: rowNum,
-          loanNumber,
-          customerName: customerName || existing?.customerName,
-          field: getFieldLabel("reference1Mobile"),
-          originalValue: getRaw(row, "reference1Mobile"),
-          reason,
-        })
-      );
-      pushDiagnostic(rowNum, loanNumber, row, "ERROR", reason);
-      continue;
+      pushFieldWarning("reference1Mobile", getRaw(row, "reference1Mobile"));
+      ref1Mobile = "";
     }
     if (ref2Mobile && !isValidMobile(ref2Mobile)) {
-      const reason = "Invalid phone number";
-      errors.push(
-        makeRowError({
-          row: rowNum,
-          loanNumber,
-          customerName: customerName || existing?.customerName,
-          field: getFieldLabel("reference2Mobile"),
-          originalValue: getRaw(row, "reference2Mobile"),
-          reason,
-        })
-      );
-      pushDiagnostic(rowNum, loanNumber, row, "ERROR", reason);
-      continue;
+      pushFieldWarning("reference2Mobile", getRaw(row, "reference2Mobile"));
+      ref2Mobile = "";
     }
 
     const branchMatch = branchName
@@ -1039,6 +1065,7 @@ let totalNonEmptyRows = 0;
       withChangesCount,
       withoutChangesCount,
       errorCount: errors.length,
+      warningCount: warnings.length,
     },
     diagnostics: {
       unmappedHeaders,
@@ -1047,6 +1074,7 @@ let totalNonEmptyRows = 0;
     oldCustomers,
     newCustomers,
     errors,
+    warnings,
     parsedByRow,
     dateFormat,
   };

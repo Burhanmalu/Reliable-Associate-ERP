@@ -78,6 +78,16 @@ interface ImportDiagnosticRow {
   message: string;
 }
 
+interface ImportFieldWarning {
+  row: number;
+  loanNumber: string;
+  customerName: string;
+  field: string;
+  originalValue: string;
+  action: "NULL" | "PRESERVED";
+  message: string;
+}
+
 interface PreviewData {
   summary: {
     totalRows: number;
@@ -86,6 +96,7 @@ interface PreviewData {
     withChangesCount: number;
     withoutChangesCount: number;
     errorCount: number;
+    warningCount?: number;
   };
   diagnostics?: {
     unmappedHeaders: string[];
@@ -94,6 +105,7 @@ interface PreviewData {
   oldCustomers: PreviewOldCustomer[];
   newCustomers: PreviewNewCustomer[];
   errors: ImportRowError[];
+  warnings?: ImportFieldWarning[];
 }
 
 interface LiveImportJob {
@@ -1211,6 +1223,67 @@ export function SmartImportModal({
                   </div>
                 )}
               </section>
+
+              {/* Invalid Optional Fields Warnings (Imported as NULL / Existing Preserved) */}
+              {preview.warnings && preview.warnings.length > 0 && (
+                <section className="overflow-hidden rounded-lg border border-[#EAD5AE] bg-white">
+                  <div className="flex items-center justify-between bg-[#FEF6E7] px-4 py-2.5 text-[#7A4E10]">
+                    <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide">
+                      <AlertCircle className="h-3.5 w-3.5" />
+                      Invalid Fields — Safely Handled ({preview.warnings.length})
+                    </div>
+                    <span className="text-[11px] font-medium">
+                      Rows will still import
+                    </span>
+                  </div>
+                  <div className="max-h-52 overflow-auto">
+                    <table className="w-full min-w-[600px] border-collapse text-left text-xs">
+                      <thead className="sticky top-0 bg-[#FDF3DC] text-[#7A4E10]">
+                        <tr>
+                          <th className="px-3 py-2 font-semibold">Row</th>
+                          <th className="px-3 py-2 font-semibold">Loan_no</th>
+                          <th className="px-3 py-2 font-semibold">Field</th>
+                          <th className="px-3 py-2 font-semibold">Original Value</th>
+                          <th className="px-3 py-2 font-semibold">Action</th>
+                          <th className="px-3 py-2 font-semibold">Message</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#F0DFBA]">
+                        {preview.warnings.map((w, idx) => (
+                          <tr key={`${w.row}-${w.field}-${idx}`}>
+                            <td className="px-3 py-2 tabular-nums">{w.row}</td>
+                            <td className="px-3 py-2 font-semibold text-[#22354A] tabular-nums">
+                              {w.loanNumber}
+                            </td>
+                            <td className="px-3 py-2 font-mono text-[11px] text-[#7A4E10]">
+                              {w.field}
+                            </td>
+                            <td className="px-3 py-2 font-mono text-[11px] text-[#22354A]">
+                              {w.originalValue}
+                            </td>
+                            <td className="px-3 py-2">
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                                  w.action === "NULL"
+                                    ? "bg-amber-100 text-amber-800"
+                                    : "bg-slate-100 text-[#22354A]"
+                                }`}
+                              >
+                                {w.action === "NULL"
+                                  ? "Blank (NULL)"
+                                  : "Keep Existing"}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 text-[#7A4E10]">
+                              {w.message}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
 
               {/* Section 3: Import Errors */}
               {preview.errors.length > 0 && (

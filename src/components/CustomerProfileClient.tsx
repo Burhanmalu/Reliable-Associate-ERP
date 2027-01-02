@@ -27,6 +27,26 @@ import { ConfirmModal } from "@/components/ConfirmModal";
 import { Toast, ToastMessage } from "@/components/Toast";
 
 type ColourStatusType = "WHITE" | "GREEN" | "RED";
+type PaymentTypeOption = "EMI" | "FORECLOSURE" | "SETTLEMENT";
+type LoanStatusType = "ACTIVE" | "CLOSED" | "SETTLED";
+
+const PAYMENT_TYPE_BADGE: Record<
+  PaymentTypeOption,
+  { label: string; cls: string }
+> = {
+  EMI: {
+    label: "EMI",
+    cls: "border-emerald-200 bg-emerald-50 text-emerald-800",
+  },
+  FORECLOSURE: {
+    label: "Foreclosure",
+    cls: "border-[#0082C8]/40 bg-[#F0F8FC] text-[#0082C8]",
+  },
+  SETTLEMENT: {
+    label: "Settlement",
+    cls: "border-amber-300 bg-amber-50 text-amber-800",
+  },
+};
 
 function formatPtpDDMMYYYY(value: string | null | undefined): string {
   if (!value) return "—";
@@ -68,9 +88,11 @@ const COLOUR_STATUS_META: Record<
 
 interface PaymentRecordItem {
   id: string;
+  paymentType: PaymentTypeOption;
   amount: number;
   paymentDate: string;
   notes: string | null;
+  recordedByName?: string | null;
   createdAt: string;
 }
 
@@ -144,6 +166,8 @@ interface CustomerProfileData {
   lastPaymentDate: string | null;
   ptpDate: string | null;
   colourStatus: ColourStatusType;
+  loanStatus?: LoanStatusType;
+  closedAt?: string | null;
   references: ReferenceItem[];
   feedbacks: FeedbackItem[];
   payments: PaymentRecordItem[];
@@ -196,6 +220,9 @@ export function CustomerProfileClient({
   const [colourStatus, setColourStatus] = useState<ColourStatusType>(
     customer.colourStatus || "WHITE"
   );
+  const [loanStatus, setLoanStatus] = useState<LoanStatusType>(
+    customer.loanStatus || "ACTIVE"
+  );
   const [ptpDate, setPtpDate] = useState<string | null>(customer.ptpDate);
   const [ptpInput, setPtpInput] = useState<string>(toPtpInputValue(customer.ptpDate));
   const [savingPtp, setSavingPtp] = useState(false);
@@ -203,6 +230,8 @@ export function CustomerProfileClient({
   const [lastPayAmt, setLastPayAmt] = useState<number | null>(customer.lastPaymentAmount);
   const [lastPayDate, setLastPayDate] = useState<string | null>(customer.lastPaymentDate);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [paymentTypeInput, setPaymentTypeInput] = useState<PaymentTypeOption>("EMI");
+  const [confirmClosure, setConfirmClosure] = useState(false);
   const [payAmountInput, setPayAmountInput] = useState("");
   const [payDateInput, setPayDateInput] = useState(new Date().toISOString().slice(0, 10));
   const [payNotesInput, setPayNotesInput] = useState("");
@@ -272,9 +301,12 @@ export function CustomerProfileClient({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          paymentType: paymentTypeInput,
           amount: Number(payAmountInput),
           paymentDate: payDateInput,
           notes: payNotesInput.trim(),
+          confirmClosure:
+            paymentTypeInput === "EMI" ? undefined : confirmClosure,
         }),
       });
       const data = await res.json();
@@ -287,17 +319,30 @@ export function CustomerProfileClient({
       }
       setPayments((prev) => [data.payment, ...prev]);
       setColourStatus(data.customer.colourStatus);
+      if (data.customer.loanStatus) {
+        setLoanStatus(data.customer.loanStatus);
+      }
+      if (data.audit) {
+        setStatusAudits((prev) => [data.audit, ...prev]);
+      }
       setPtpDate(null);
       setPtpInput("");
       setLastPayAmt(data.customer.lastPaymentAmount);
       setLastPayDate(data.customer.lastPaymentDate);
+      setPaymentTypeInput("EMI");
+      setConfirmClosure(false);
       setPayAmountInput("");
       setPayNotesInput("");
       setShowPaymentModal(false);
       setActiveSection("payment");
       setToast({
         type: "success",
-        text: "Payment accepted! PTP cleared and status changed to GREEN.",
+        text:
+          paymentTypeInput === "FORECLOSURE"
+            ? "Foreclosure payment accepted! Loan marked CLOSED, PTP cleared, and status set to GREEN."
+            : paymentTypeInput === "SETTLEMENT"
+            ? "Settlement payment accepted! Loan marked SETTLED, PTP cleared, and status set to GREEN."
+            : "EMI payment accepted! PTP cleared, status changed to GREEN, and loan remains active.",
       });
     } catch {
       setToast({ type: "error", text: "Network error while recording payment." });
@@ -796,6 +841,17 @@ export function CustomerProfileClient({
                 <h2 className="text-base font-semibold text-[#22354A]">
                   Payment Information
                 </h2>
+                {loanStatus !== "ACTIVE" && (
+                  <span
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                      loanStatus === "CLOSED"
+                        ? "border-[#0082C8]/40 bg-[#F0F8FC] text-[#0082C8]"
+                        : "border-amber-300 bg-amber-50 text-amber-800"
+                    }`}
+                  >
+                    {loanStatus === "CLOSED" ? "Loan Closed" : "Loan Settled"}
+                  </span>
+                )}
               </div>
               <button
                 type="button"
@@ -836,28 +892,44 @@ export function CustomerProfileClient({
                 </p>
               ) : (
                 <div className="overflow-x-auto rounded-lg border border-border-warm">
-                  <table className="w-full min-w-[420px] border-collapse text-left text-xs">
+                  <table className="w-full min-w-[560px] border-collapse text-left text-xs">
                     <thead className="bg-cream-soft text-brown-muted">
                       <tr>
-                        <th className="px-3 py-2 font-semibold">Date</th>
-                        <th className="px-3 py-2 text-right font-semibold">Amount</th>
+                        <th className="px-3 py-2 font-semibold">Payment Date</th>
+                        <th className="px-3 py-2 font-semibold">Payment Type</th>
+                        <th className="px-3 py-2 text-right font-semibold">Payment Amount</th>
                         <th className="px-3 py-2 font-semibold">Notes</th>
+                        <th className="px-3 py-2 font-semibold">Recorded By</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border-warm">
-                      {payments.map((p) => (
-                        <tr key={p.id}>
-                          <td className="px-3 py-2 tabular-nums text-[#22354A]">
-                            {formatPtpDDMMYYYY(p.paymentDate)}
-                          </td>
-                          <td className="px-3 py-2 text-right font-semibold tabular-nums text-emerald-700">
-                            {formatCurrency(p.amount)}
-                          </td>
-                          <td className="px-3 py-2 text-brown-muted">
-                            {p.notes || "—"}
-                          </td>
-                        </tr>
-                      ))}
+                      {payments.map((p) => {
+                        const badge =
+                          PAYMENT_TYPE_BADGE[p.paymentType] || PAYMENT_TYPE_BADGE.EMI;
+                        return (
+                          <tr key={p.id}>
+                            <td className="px-3 py-2 tabular-nums text-[#22354A]">
+                              {formatPtpDDMMYYYY(p.paymentDate)}
+                            </td>
+                            <td className="px-3 py-2">
+                              <span
+                                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badge.cls}`}
+                              >
+                                {badge.label}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 text-right font-semibold tabular-nums text-emerald-700">
+                              {formatCurrency(p.amount)}
+                            </td>
+                            <td className="px-3 py-2 text-brown-muted">
+                              {p.notes || "—"}
+                            </td>
+                            <td className="px-3 py-2 text-[#22354A]">
+                              {p.recordedByName || "—"}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1103,11 +1175,64 @@ export function CustomerProfileClient({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
-              Recording an accepted payment will change the customer status to{" "}
-              <strong>GREEN</strong> and clear any active PTP date.
+            <p
+              className={`mt-3 rounded-lg border px-3 py-2 text-xs ${
+                paymentTypeInput === "FORECLOSURE"
+                  ? "border-[#0082C8]/30 bg-[#F0F8FC] text-[#22354A]"
+                  : paymentTypeInput === "SETTLEMENT"
+                  ? "border-amber-200 bg-amber-50 text-amber-900"
+                  : "border-emerald-200 bg-emerald-50 text-emerald-800"
+              }`}
+            >
+              {paymentTypeInput === "EMI" && (
+                <>
+                  Regular <strong>EMI</strong> payment: changes status to{" "}
+                  <strong>GREEN</strong>, clears active PTP, and keeps the loan{" "}
+                  <strong>ACTIVE</strong>.
+                </>
+              )}
+              {paymentTypeInput === "FORECLOSURE" && (
+                <>
+                  <strong>Foreclosure</strong> closes the loan only after the full
+                  closure amount is verified and confirmed.
+                  {customer.foreclosure > 0 && (
+                    <>
+                      {" "}
+                      Recorded foreclosure amount:{" "}
+                      <strong>{formatCurrency(customer.foreclosure)}</strong>.
+                    </>
+                  )}
+                </>
+              )}
+              {paymentTypeInput === "SETTLEMENT" && (
+                <>
+                  <strong>Settlement</strong> allows an agreed amount that may
+                  differ from total overdue and marks the loan{" "}
+                  <strong>SETTLED</strong> only after confirmation.
+                </>
+              )}
             </p>
             <form onSubmit={handleAcceptPayment} className="mt-4 space-y-3.5">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#22354A]">
+                  Payment Type <span className="text-red-600">*</span>
+                </label>
+                <select
+                  required
+                  value={paymentTypeInput}
+                  onChange={(e) => {
+                    const nextType = e.target.value as PaymentTypeOption;
+                    setPaymentTypeInput(nextType);
+                    setConfirmClosure(false);
+                  }}
+                  aria-label="Payment Type"
+                  className="h-10 w-full rounded-lg border border-border-warm bg-white px-3 text-sm font-medium text-[#22354A] focus:border-[#0082C8] focus:outline-none"
+                >
+                  <option value="EMI">EMI</option>
+                  <option value="FORECLOSURE">Foreclosure</option>
+                  <option value="SETTLEMENT">Settlement</option>
+                </select>
+              </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#22354A]">
                   Payment Amount (₹)
@@ -1122,6 +1247,23 @@ export function CustomerProfileClient({
                   className="h-10 w-full rounded-lg border border-border-warm px-3 text-sm text-[#22354A] focus:border-[#0082C8] focus:outline-none"
                 />
               </div>
+              {(paymentTypeInput === "FORECLOSURE" ||
+                paymentTypeInput === "SETTLEMENT") && (
+                <label className="flex items-start gap-2 rounded-lg border border-border-warm bg-cream/60 px-3 py-2 text-xs text-[#22354A]">
+                  <input
+                    type="checkbox"
+                    checked={confirmClosure}
+                    onChange={(e) => setConfirmClosure(e.target.checked)}
+                    required
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-[#0082C8]"
+                  />
+                  <span>
+                    {paymentTypeInput === "FORECLOSURE"
+                      ? "I confirm the full foreclosure amount is verified and this loan should be marked CLOSED."
+                      : "I confirm the agreed settlement amount is accepted and this loan should be marked SETTLED."}
+                  </span>
+                </label>
+              )}
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#22354A]">
                   Payment Date

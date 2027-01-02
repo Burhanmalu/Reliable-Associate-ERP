@@ -16,6 +16,8 @@ export type StaffActivityType =
   | "PTP_UPDATED"
   | "COLOUR_STATUS_CHANGED"
   | "PAYMENT_RECORDED"
+  | "LOAN_FORECLOSED"
+  | "LOAN_SETTLED"
   | "REFERENCE_UPDATED"
   | "EXCEL_IMPORT"
   | "MONTHLY_RESET";
@@ -103,6 +105,8 @@ export const ACTIVITY_TYPE_LABELS: Record<string, string> = {
   PTP_UPDATED: "PTP Updated",
   COLOUR_STATUS_CHANGED: "Status Changed",
   PAYMENT_RECORDED: "Payment Recorded",
+  LOAN_FORECLOSED: "Loan Foreclosed",
+  LOAN_SETTLED: "Loan Settled",
   REFERENCE_UPDATED: "Reference Updated",
   EXCEL_IMPORT: "Excel Import",
   MONTHLY_RESET: "Monthly Reset",

@@ -55,6 +55,23 @@ export default async function CustomerProfilePage({
 
   const assignedUsers = customer.assignments.map((a) => a.user);
 
+  // Resolve legacy recordedByName from users table for older payment rows
+  const missingPaymentUserIds = Array.from(
+    new Set(
+      customer.payments
+        .filter((p) => !p.recordedByName && p.recordedById)
+        .map((p) => p.recordedById as string)
+    )
+  );
+  const paymentUserNameMap = new Map<string, string>();
+  if (missingPaymentUserIds.length > 0) {
+    const payUsers = await prisma.user.findMany({
+      where: { id: { in: missingPaymentUserIds } },
+      select: { id: true, name: true },
+    });
+    for (const u of payUsers) paymentUserNameMap.set(u.id, u.name);
+  }
+
   return (
     <CustomerProfileClient
       userRole={session.role}
@@ -121,6 +138,8 @@ export default async function CustomerProfilePage({
           : null,
         ptpDate: customer.ptpDate ? customer.ptpDate.toISOString() : null,
         colourStatus: customer.colourStatus,
+        loanStatus: customer.loanStatus,
+        closedAt: customer.closedAt ? customer.closedAt.toISOString() : null,
         references: customer.references,
         feedbacks: customer.feedbacks.map((f) => ({
           id: f.id,
@@ -130,9 +149,13 @@ export default async function CustomerProfilePage({
         })),
         payments: customer.payments.map((p) => ({
           id: p.id,
+          paymentType: p.paymentType,
           amount: Number(p.amount),
           paymentDate: p.paymentDate.toISOString(),
           notes: p.notes,
+          recordedByName:
+            p.recordedByName ||
+            (p.recordedById ? paymentUserNameMap.get(p.recordedById) ?? null : null),
           createdAt: p.createdAt.toISOString(),
         })),
         statusAudits: customer.statusAudits.map((a) => ({

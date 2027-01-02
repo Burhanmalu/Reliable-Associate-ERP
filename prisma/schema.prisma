@@ -28,6 +28,18 @@ enum CustomerColourStatus {
   RED
 }
 
+enum PaymentType {
+  EMI
+  FORECLOSURE
+  SETTLEMENT
+}
+
+enum LoanStatus {
+  ACTIVE
+  CLOSED
+  SETTLED
+}
+
 model User {
   id                     String               @id @default(cuid())
   name                   String
@@ -120,6 +132,8 @@ model Customer {
   lastPaymentDate   DateTime?
   ptpDate           DateTime?            @db.Date
   colourStatus      CustomerColourStatus @default(WHITE)
+  loanStatus        LoanStatus           @default(ACTIVE)
+  closedAt          DateTime?
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
   references        Reference[]
@@ -141,20 +155,24 @@ model Customer {
   @@index([lastPaymentDate])
   @@index([ptpDate])
   @@index([colourStatus])
+  @@index([loanStatus])
   @@map("customers")
 }
 
 model PaymentRecord {
-  id           String   @id @default(cuid())
-  customerId   String
-  customer     Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  amount       Decimal  @db.Decimal(14, 2)
-  paymentDate  DateTime @db.Date
-  notes        String?  @db.Text
-  recordedById String?
-  createdAt    DateTime @default(now())
+  id             String      @id @default(cuid())
+  customerId     String
+  customer       Customer    @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  paymentType    PaymentType @default(EMI)
+  amount         Decimal     @db.Decimal(14, 2)
+  paymentDate    DateTime    @db.Date
+  notes          String?     @db.Text
+  recordedById   String?
+  recordedByName String?
+  createdAt      DateTime    @default(now())
 
   @@index([customerId, paymentDate(sort: Desc)])
+  @@index([paymentType])
   @@map("payment_records")
 }
 

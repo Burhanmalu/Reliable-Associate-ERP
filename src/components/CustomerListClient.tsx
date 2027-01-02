@@ -92,6 +92,7 @@ export function CustomerListClient({
     branches.map((b) => b.id)
   );
   const [assignedToUserId, setAssignedToUserId] = useState("");
+  const [customerTypeFilter, setCustomerTypeFilter] = useState("");
   const [colourStatusFilter, setColourStatusFilter] = useState("");
   const [ptpDateFilter, setPtpDateFilter] = useState("");
   const [sortBy, setSortBy] = useState("createdAt");
@@ -174,6 +175,7 @@ export function CustomerListClient({
     setSelectedHubs(hubs);
     setSelectedBranchIds(allBranchIds);
     setAssignedToUserId("");
+    setCustomerTypeFilter("");
     setColourStatusFilter("");
     setPtpDateFilter("");
     setSortBy("createdAt");
@@ -189,6 +191,7 @@ export function CustomerListClient({
       isHubFiltered ||
       isBranchFiltered ||
       assignedToUserId ||
+      customerTypeFilter ||
       colourStatusFilter ||
       ptpDateFilter
   );
@@ -369,6 +372,7 @@ export function CustomerListClient({
         }
       }
       if (assignedToUserId) params.set("assignedToUserId", assignedToUserId);
+      if (customerTypeFilter) params.set("customerType", customerTypeFilter);
       if (colourStatusFilter) params.set("colourStatus", colourStatusFilter);
       if (ptpDateFilter) params.set("ptpDate", ptpDateFilter);
 
@@ -396,6 +400,7 @@ export function CustomerListClient({
     allBranchIds.length,
     selectedBranchIds,
     assignedToUserId,
+    customerTypeFilter,
     colourStatusFilter,
     ptpDateFilter,
     sortBy,
@@ -437,6 +442,7 @@ export function CustomerListClient({
       }
     }
     if (assignedToUserId) params.set("assignedToUserId", assignedToUserId);
+    if (customerTypeFilter) params.set("customerType", customerTypeFilter);
     if (colourStatusFilter) params.set("colourStatus", colourStatusFilter);
     if (ptpDateFilter) params.set("ptpDate", ptpDateFilter);
     window.location.href = `/api/customers/export?${params.toString()}`;
@@ -689,6 +695,24 @@ export function CustomerListClient({
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2.5 border-t border-border-warm pt-3">
+          <select
+            value={customerTypeFilter}
+            onChange={(e) => {
+              setCustomerTypeFilter(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Filter by customer type"
+            className={`h-9 rounded-lg border px-3 text-xs font-medium transition focus:border-[#0082C8] focus:outline-none focus:ring-2 focus:ring-[#0082C8]/20 ${
+              customerTypeFilter
+                ? "border-[#0082C8]/50 bg-[#F0F8FC] text-[#22354A]"
+                : "border-border-warm bg-white text-[#22354A]"
+            }`}
+          >
+            <option value="">All Customers</option>
+            <option value="OLD">OLD Customers</option>
+            <option value="NEW">NEW Customers</option>
+          </select>
+
           <select
             value={colourStatusFilter}
             onChange={(e) => {

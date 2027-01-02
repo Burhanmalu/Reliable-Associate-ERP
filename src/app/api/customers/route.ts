@@ -27,6 +27,7 @@ export async function GET(req: NextRequest) {
       .filter((v) => v.length > 0);
     const assignedToUserId = (searchParams.get("assignedToUserId") || "").trim();
     const colourStatus = (searchParams.get("colourStatus") || "").trim().toUpperCase();
+    const customerType = (searchParams.get("customerType") || "").trim().toUpperCase();
     const ptpDateFilter = (searchParams.get("ptpDate") || "").trim();
     const sortBy = searchParams.get("sortBy") || "createdAt";
     const sortOrder = searchParams.get("sortOrder") === "asc" ? "asc" : "desc";
@@ -80,6 +81,10 @@ export async function GET(req: NextRequest) {
       colourStatus === "RED"
     ) {
       andConditions.push({ colourStatus });
+    }
+
+    if (customerType === "OLD" || customerType === "NEW") {
+      andConditions.push({ customerType });
     }
 
     if (ptpDateFilter.length > 0) {

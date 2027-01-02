@@ -19,6 +19,9 @@ import {
 } from "@/lib/importJobStore";
 import { classifyImportRowException } from "@/lib/importErrorClassifier";
 import { recordStaffActivity } from "@/lib/staffActivity";
+import { runInBatches, withTransientRetry } from "@/lib/dbRetry";
+
+const IMPORT_CONCURRENCY = 5;
 
 async function runImportJob(
   jobId: string,
@@ -47,8 +50,8 @@ async function runImportJob(
     const toDec = (n: number | null) =>
       n !== null ? new Prisma.Decimal(n) : null;
 
-    // 1. Process OLD customers (existing Loan_no matches)
-    for (const oldItem of analysis.oldCustomers) {
+    // 1. Process OLD customers in controlled concurrent batches (no fragile 5s interactive transaction!)
+    await runInBatches(analysis.oldCustomers, IMPORT_CONCURRENCY, async (oldItem) => {
       const parsed = analysis.parsedByRow.get(oldItem.row);
       if (!parsed) {
         updateImportJob(jobId, (j) => {
@@ -64,7 +67,21 @@ async function runImportJob(
             status: "FAILED",
           });
         });
-        continue;
+        return;
+      }
+
+      // Skip unnecessary DB writes when nothing changed for this OLD customer
+      if (
+        oldItem.changes.length === 0 &&
+        oldItem.feedbackAction !== "APPEND" &&
+        !parsed.assignedToUserId
+      ) {
+        updateImportJob(jobId, (j) => {
+          j.processed++;
+          j.successful++;
+          j.unchanged++;
+        });
+        return;
       }
 
       try {
@@ -76,138 +93,134 @@ async function runImportJob(
           resolvedBranchId = await resolveBranchId(parsed.branchName);
         }
 
-        await prisma.$transaction(async (tx) => {
-          const updateData: Prisma.CustomerUpdateInput = {
-            customerType: "OLD",
-          };
+        const updateData: Prisma.CustomerUpdateInput = {
+          customerType: "OLD",
+        };
 
-          if (parsed.customerName) updateData.customerName = parsed.customerName;
-          if (parsed.fatherName) updateData.fatherName = parsed.fatherName;
-          if (parsed.spouseName) updateData.spouseName = parsed.spouseName;
-          if (parsed.motherName) updateData.motherName = parsed.motherName;
-          if (parsed.dateOfBirth) updateData.dateOfBirth = parsed.dateOfBirth;
-          if (parsed.phoneNumber) updateData.phoneNumber = parsed.phoneNumber;
-          if (parsed.companyName) updateData.companyName = parsed.companyName;
-          if (resolvedBranchId) {
-            updateData.branch = { connect: { id: resolvedBranchId } };
-          }
-          if (parsed.hub) updateData.hub = parsed.hub;
-          if (parsed.residenceAddress)
-            updateData.residenceAddress = parsed.residenceAddress;
-          if (parsed.officeAddress)
-            updateData.officeAddress = parsed.officeAddress;
-          if (parsed.landmark) updateData.landmark = parsed.landmark;
-          if (parsed.dpd !== null) updateData.dpd = parsed.dpd;
-          if (parsed.totalBounce !== null)
-            updateData.totalBounce = parsed.totalBounce;
-          if (parsed.noOfEmiReceived !== null)
-            updateData.noOfEmiReceived = parsed.noOfEmiReceived;
-          if (parsed.tenor !== null) updateData.tenor = parsed.tenor;
-          if (parsed.disbDate) updateData.disbDate = parsed.disbDate;
-          if (parsed.emiStartDate)
-            updateData.emiStartDate = parsed.emiStartDate;
-          if (parsed.lastEmiDate) updateData.lastEmiDate = parsed.lastEmiDate;
-          if (parsed.pos !== null) updateData.pos = toDec(parsed.pos);
-          if (parsed.totalAmountOverdue !== null)
-            updateData.totalAmountOverdue = toDec(parsed.totalAmountOverdue);
-          if (parsed.emiAmountOverdue !== null)
-            updateData.emiAmountOverdue = toDec(parsed.emiAmountOverdue);
-          if (parsed.emi !== null) updateData.emi = new Prisma.Decimal(parsed.emi);
-          if (parsed.lppBccDue !== null)
-            updateData.lppBccDue = toDec(parsed.lppBccDue);
-          if (parsed.totalFinance !== null)
-            updateData.totalFinance = toDec(parsed.totalFinance);
-          if (parsed.lastPaymentAmount !== null)
-            updateData.lastPaymentAmount = toDec(parsed.lastPaymentAmount);
-          if (parsed.lastPaymentDate)
-            updateData.lastPaymentDate = parsed.lastPaymentDate;
+        if (parsed.customerName) updateData.customerName = parsed.customerName;
+        if (parsed.fatherName) updateData.fatherName = parsed.fatherName;
+        if (parsed.spouseName) updateData.spouseName = parsed.spouseName;
+        if (parsed.motherName) updateData.motherName = parsed.motherName;
+        if (parsed.dateOfBirth) updateData.dateOfBirth = parsed.dateOfBirth;
+        if (parsed.phoneNumber) updateData.phoneNumber = parsed.phoneNumber;
+        if (parsed.companyName) updateData.companyName = parsed.companyName;
+        if (resolvedBranchId) {
+          updateData.branch = { connect: { id: resolvedBranchId } };
+        }
+        if (parsed.hub) updateData.hub = parsed.hub;
+        if (parsed.residenceAddress)
+          updateData.residenceAddress = parsed.residenceAddress;
+        if (parsed.officeAddress)
+          updateData.officeAddress = parsed.officeAddress;
+        if (parsed.landmark) updateData.landmark = parsed.landmark;
+        if (parsed.dpd !== null) updateData.dpd = parsed.dpd;
+        if (parsed.totalBounce !== null)
+          updateData.totalBounce = parsed.totalBounce;
+        if (parsed.noOfEmiReceived !== null)
+          updateData.noOfEmiReceived = parsed.noOfEmiReceived;
+        if (parsed.tenor !== null) updateData.tenor = parsed.tenor;
+        if (parsed.disbDate) updateData.disbDate = parsed.disbDate;
+        if (parsed.emiStartDate)
+          updateData.emiStartDate = parsed.emiStartDate;
+        if (parsed.lastEmiDate) updateData.lastEmiDate = parsed.lastEmiDate;
+        if (parsed.pos !== null) updateData.pos = toDec(parsed.pos);
+        if (parsed.totalAmountOverdue !== null)
+          updateData.totalAmountOverdue = toDec(parsed.totalAmountOverdue);
+        if (parsed.emiAmountOverdue !== null)
+          updateData.emiAmountOverdue = toDec(parsed.emiAmountOverdue);
+        if (parsed.emi !== null) updateData.emi = new Prisma.Decimal(parsed.emi);
+        if (parsed.lppBccDue !== null)
+          updateData.lppBccDue = toDec(parsed.lppBccDue);
+        if (parsed.totalFinance !== null)
+          updateData.totalFinance = toDec(parsed.totalFinance);
+        if (parsed.lastPaymentAmount !== null)
+          updateData.lastPaymentAmount = toDec(parsed.lastPaymentAmount);
+        if (parsed.lastPaymentDate)
+          updateData.lastPaymentDate = parsed.lastPaymentDate;
 
-          await tx.customer.update({
+        await withTransientRetry(async () => {
+          await prisma.customer.update({
             where: { id: oldItem.customerId },
             data: updateData,
           });
 
+          const sideOps: Array<Promise<unknown>> = [];
+
           // Additive only: NEVER delete or replace existing CustomerAssignment rows on import
           if (parsed.assignedToUserId) {
-            await tx.customerAssignment.createMany({
-              data: [
-                {
-                  customerId: oldItem.customerId,
-                  userId: parsed.assignedToUserId,
-                },
-              ],
-              skipDuplicates: true,
-            });
+            sideOps.push(
+              prisma.customerAssignment.createMany({
+                data: [
+                  {
+                    customerId: oldItem.customerId,
+                    userId: parsed.assignedToUserId,
+                  },
+                ],
+                skipDuplicates: true,
+              })
+            );
           }
 
           if (parsed.ref1Name || parsed.ref1Mobile) {
-            const existingRef1 = await tx.reference.findUnique({
-              where: {
-                customerId_referenceNumber: {
+            sideOps.push(
+              prisma.reference.upsert({
+                where: {
+                  customerId_referenceNumber: {
+                    customerId: oldItem.customerId,
+                    referenceNumber: 1,
+                  },
+                },
+                update: {
+                  ...(parsed.ref1Name ? { name: parsed.ref1Name } : {}),
+                  ...(parsed.ref1Mobile ? { mobileNumber: parsed.ref1Mobile } : {}),
+                },
+                create: {
                   customerId: oldItem.customerId,
                   referenceNumber: 1,
+                  name: parsed.ref1Name || "",
+                  mobileNumber: parsed.ref1Mobile || "",
                 },
-              },
-            });
-            await tx.reference.upsert({
-              where: {
-                customerId_referenceNumber: {
-                  customerId: oldItem.customerId,
-                  referenceNumber: 1,
-                },
-              },
-              update: {
-                name: parsed.ref1Name || existingRef1?.name || "",
-                mobileNumber:
-                  parsed.ref1Mobile || existingRef1?.mobileNumber || "",
-              },
-              create: {
-                customerId: oldItem.customerId,
-                referenceNumber: 1,
-                name: parsed.ref1Name || "",
-                mobileNumber: parsed.ref1Mobile || "",
-              },
-            });
+              })
+            );
           }
 
           if (parsed.ref2Name || parsed.ref2Mobile) {
-            const existingRef2 = await tx.reference.findUnique({
-              where: {
-                customerId_referenceNumber: {
+            sideOps.push(
+              prisma.reference.upsert({
+                where: {
+                  customerId_referenceNumber: {
+                    customerId: oldItem.customerId,
+                    referenceNumber: 2,
+                  },
+                },
+                update: {
+                  ...(parsed.ref2Name ? { name: parsed.ref2Name } : {}),
+                  ...(parsed.ref2Mobile ? { mobileNumber: parsed.ref2Mobile } : {}),
+                },
+                create: {
                   customerId: oldItem.customerId,
                   referenceNumber: 2,
+                  name: parsed.ref2Name || "",
+                  mobileNumber: parsed.ref2Mobile || "",
                 },
-              },
-            });
-            await tx.reference.upsert({
-              where: {
-                customerId_referenceNumber: {
-                  customerId: oldItem.customerId,
-                  referenceNumber: 2,
-                },
-              },
-              update: {
-                name: parsed.ref2Name || existingRef2?.name || "",
-                mobileNumber:
-                  parsed.ref2Mobile || existingRef2?.mobileNumber || "",
-              },
-              create: {
-                customerId: oldItem.customerId,
-                referenceNumber: 2,
-                name: parsed.ref2Name || "",
-                mobileNumber: parsed.ref2Mobile || "",
-              },
-            });
+              })
+            );
           }
 
           if (parsed.feedback && oldItem.feedbackAction === "APPEND") {
-            await tx.feedback.create({
-              data: {
-                customerId: oldItem.customerId,
-                feedback: parsed.feedback,
-                feedbackDate: parsed.feedbackDate || new Date(),
-              },
-            });
+            sideOps.push(
+              prisma.feedback.create({
+                data: {
+                  customerId: oldItem.customerId,
+                  feedback: parsed.feedback,
+                  feedbackDate: parsed.feedbackDate || new Date(),
+                },
+              })
+            );
+          }
+
+          if (sideOps.length > 0) {
+            await Promise.all(sideOps);
           }
         });
 
@@ -244,10 +257,10 @@ async function runImportJob(
           });
         });
       }
-    }
+    });
 
-    // 2. Process NEW customers
-    for (const newItem of analysis.newCustomers) {
+    // 2. Process NEW customers in controlled concurrent batches (single atomic nested create!)
+    await runInBatches(analysis.newCustomers, IMPORT_CONCURRENCY, async (newItem) => {
       const parsed = analysis.parsedByRow.get(newItem.row);
       if (!parsed) {
         updateImportJob(jobId, (j) => {
@@ -263,7 +276,7 @@ async function runImportJob(
             status: "FAILED",
           });
         });
-        continue;
+        return;
       }
 
       try {
@@ -271,28 +284,39 @@ async function runImportJob(
           parsed.branchName || "Unassigned"
         );
 
-        await prisma.$transaction(async (tx) => {
-          const refs: Array<{
-            referenceNumber: number;
-            name: string;
-            mobileNumber: string;
-          }> = [];
-          if (parsed.ref1Name || parsed.ref1Mobile) {
-            refs.push({
-              referenceNumber: 1,
-              name: parsed.ref1Name || "",
-              mobileNumber: parsed.ref1Mobile || "",
+        const refs: Array<{
+          referenceNumber: number;
+          name: string;
+          mobileNumber: string;
+        }> = [];
+        if (parsed.ref1Name || parsed.ref1Mobile) {
+          refs.push({
+            referenceNumber: 1,
+            name: parsed.ref1Name || "",
+            mobileNumber: parsed.ref1Mobile || "",
+          });
+        }
+        if (parsed.ref2Name || parsed.ref2Mobile) {
+          refs.push({
+            referenceNumber: 2,
+            name: parsed.ref2Name || "",
+            mobileNumber: parsed.ref2Mobile || "",
+          });
+        }
+
+        await withTransientRetry(async (attempt) => {
+          // Idempotency safety on retry: check if the previous attempt actually committed before timing out
+          if (attempt > 1) {
+            const alreadyCommitted = await prisma.customer.findUnique({
+              where: { loanNumber: parsed.loanNumber },
+              select: { id: true },
             });
-          }
-          if (parsed.ref2Name || parsed.ref2Mobile) {
-            refs.push({
-              referenceNumber: 2,
-              name: parsed.ref2Name || "",
-              mobileNumber: parsed.ref2Mobile || "",
-            });
+            if (alreadyCommitted) {
+              return;
+            }
           }
 
-          await tx.customer.create({
+          await prisma.customer.create({
             data: {
               loanNumber: parsed.loanNumber,
               customerType: "NEW",
@@ -372,7 +396,7 @@ async function runImportJob(
           });
         });
       }
-    }
+    });
 
     updateImportJob(
       jobId,

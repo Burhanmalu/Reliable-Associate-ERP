@@ -1066,15 +1066,25 @@ export function SmartImportModal({
                                 </span>
                               </td>
                               <td className="px-3 py-2">
-                                <div className="flex flex-wrap gap-x-3 gap-y-1">
+                                <div className="space-y-1">
                                   {d.fields.map((f) => (
-                                    <span key={f.erpField} className="text-[#22354A]">
-                                      <span className="text-brown-muted">
-                                        {f.excelHeader}
-                                      </span>{" "}
-                                      → <strong>{f.erpField}</strong>:{" "}
-                                      <span>{f.parsedValue}</span>
-                                    </span>
+                                    <div
+                                      key={f.erpField}
+                                      className="flex flex-wrap items-baseline gap-x-1.5 text-[#22354A]"
+                                    >
+                                      <span className="font-semibold text-[#22354A]">
+                                        {f.erpField}:
+                                      </span>
+                                      <span className="break-words text-[#22354A]">
+                                        {f.parsedValue}
+                                      </span>
+                                      {f.excelHeader &&
+                                        f.excelHeader !== f.erpField && (
+                                          <span className="text-[10px] text-brown-muted">
+                                            ({f.excelHeader})
+                                          </span>
+                                        )}
+                                    </div>
                                   ))}
                                 </div>
                               </td>
@@ -1118,10 +1128,12 @@ export function SmartImportModal({
                         {preview.oldCustomers.map((o) => (
                           <tr key={o.row} className="align-top">
                             <td className="px-3 py-2 font-semibold text-[#22354A] tabular-nums">
-                              {o.loanNumber}
-                              <span className="ml-1.5 rounded bg-[#22354A] px-1.5 py-0.5 text-[10px] text-white">
-                                OLD
-                              </span>
+                              <div className="flex flex-wrap items-center gap-2 whitespace-nowrap">
+                                <span>{o.loanNumber}</span>
+                                <span className="inline-flex shrink-0 items-center rounded bg-[#22354A] px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-white">
+                                  OLD
+                                </span>
+                              </div>
                             </td>
                             <td className="px-3 py-2 text-[#22354A]">
                               {o.customerName}
@@ -1199,10 +1211,12 @@ export function SmartImportModal({
                         {preview.newCustomers.map((n) => (
                           <tr key={n.row}>
                             <td className="px-3 py-2 font-semibold text-[#22354A] tabular-nums">
-                              {n.loanNumber}
-                              <span className="ml-1.5 rounded border border-olive-border bg-olive-soft px-1.5 py-0.5 text-[10px] text-[#0082C8]">
-                                NEW
-                              </span>
+                              <div className="flex flex-wrap items-center gap-2 whitespace-nowrap">
+                                <span>{n.loanNumber}</span>
+                                <span className="inline-flex shrink-0 items-center rounded border border-olive-border bg-olive-soft px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-[#0082C8]">
+                                  NEW
+                                </span>
+                              </div>
                             </td>
                             <td className="px-3 py-2 text-[#22354A]">
                               {n.customerName}

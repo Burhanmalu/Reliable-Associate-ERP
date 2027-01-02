@@ -14,44 +14,77 @@ export async function GET(req: NextRequest) {
     const { searchParams } = req.nextUrl;
     const search = (searchParams.get("search") || "").trim();
     const branchId = (searchParams.get("branchId") || "").trim();
+    const branchIds = searchParams
+      .getAll("branchIds")
+      .map((v) => v.trim())
+      .filter((v) => v.length > 0);
+    const hub = (searchParams.get("hub") || "").trim();
+    const hubs = searchParams
+      .getAll("hubs")
+      .map((v) => v.trim())
+      .filter((v) => v.length > 0);
     const assignedToUserId = (searchParams.get("assignedToUserId") || "").trim();
     const colourStatus = (searchParams.get("colourStatus") || "").trim().toUpperCase();
     const ptpDateFilter = (searchParams.get("ptpDate") || "").trim();
     const sortBy = searchParams.get("sortBy") || "createdAt";
     const sortOrder = searchParams.get("sortOrder") === "asc" ? "asc" : "desc";
 
-    const where: Prisma.CustomerWhereInput = {};
+    const andConditions: Prisma.CustomerWhereInput[] = [];
     if (search.length > 0) {
-      where.OR = [
-        { customerName: { contains: search, mode: "insensitive" } },
-        { loanNumber: { contains: search, mode: "insensitive" } },
-        { phoneNumber: { contains: search, mode: "insensitive" } },
-      ];
+      andConditions.push({
+        OR: [
+          { customerName: { contains: search, mode: "insensitive" } },
+          { loanNumber: { contains: search, mode: "insensitive" } },
+          { phoneNumber: { contains: search, mode: "insensitive" } },
+        ],
+      });
     }
-    if (branchId.length > 0) {
-      where.branchId = branchId;
+    if (branchIds.length > 0) {
+      if (branchIds.includes("__NONE__")) {
+        andConditions.push({ branchId: "__NO_MATCHING_BRANCH__" });
+      } else {
+        andConditions.push({ branchId: { in: branchIds } });
+      }
+    } else if (branchId.length > 0) {
+      andConditions.push({ branchId });
+    }
+    if (hubs.length > 0) {
+      if (hubs.includes("__NONE__")) {
+        andConditions.push({ hub: "__NO_MATCHING_HUB__" });
+      } else {
+        andConditions.push({
+          OR: hubs.map((h) => ({
+            hub: { equals: h, mode: "insensitive" as const },
+          })),
+        });
+      }
+    } else if (hub.length > 0) {
+      andConditions.push({ hub: { equals: hub, mode: "insensitive" } });
     }
     if (
       colourStatus === "WHITE" ||
       colourStatus === "GREEN" ||
       colourStatus === "RED"
     ) {
-      where.colourStatus = colourStatus;
+      andConditions.push({ colourStatus });
     }
     if (ptpDateFilter.length > 0) {
       const parsedPtp = parseDateOnlyUtc(ptpDateFilter);
       if (parsedPtp) {
-        where.ptpDate = parsedPtp;
+        andConditions.push({ ptpDate: parsedPtp });
       }
     }
     // Strict backend enforcement: STAFF can only export customers explicitly assigned to them
     if (auth.session.role === "STAFF") {
-      where.assignments = { some: { userId: auth.session.userId } };
+      andConditions.push({ assignments: { some: { userId: auth.session.userId } } });
     } else if (assignedToUserId === "unassigned") {
-      where.assignments = { none: {} };
+      andConditions.push({ assignments: { none: {} } });
     } else if (assignedToUserId.length > 0) {
-      where.assignments = { some: { userId: assignedToUserId } };
+      andConditions.push({ assignments: { some: { userId: assignedToUserId } } });
     }
+
+    const where: Prisma.CustomerWhereInput =
+      andConditions.length > 0 ? { AND: andConditions } : {};
 
     let orderBy: Prisma.CustomerOrderByWithRelationInput = { createdAt: "desc" };
     if (sortBy === "customerName") orderBy = { customerName: sortOrder };

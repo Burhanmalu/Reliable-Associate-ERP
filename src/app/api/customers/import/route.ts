@@ -304,16 +304,14 @@ async function runImportJob(
           });
         }
 
-        await withTransientRetry(async (attempt) => {
-          // Idempotency safety on retry: check if the previous attempt actually committed before timing out
-          if (attempt > 1) {
-            const alreadyCommitted = await prisma.customer.findUnique({
-              where: { loanNumber: parsed.loanNumber },
-              select: { id: true },
-            });
-            if (alreadyCommitted) {
-              return;
-            }
+        const wasCreated = await withTransientRetry(async () => {
+          // Verify directly against the database before creation (never trust preview classification alone)
+          const alreadyCommitted = await prisma.customer.findUnique({
+            where: { loanNumber: parsed.loanNumber },
+            select: { id: true },
+          });
+          if (alreadyCommitted) {
+            return false;
           }
 
           await prisma.customer.create({
@@ -362,13 +360,18 @@ async function runImportJob(
                 : undefined,
             },
           });
+          return true;
         });
 
         updateImportJob(jobId, (j) => {
           j.processed++;
           j.successful++;
-          j.newCreated++;
-          if (parsed.feedback) j.feedbackAdded++;
+          if (wasCreated) {
+            j.newCreated++;
+            if (parsed.feedback) j.feedbackAdded++;
+          } else {
+            j.unchanged++;
+          }
         });
       } catch (rowErr) {
         const classified = classifyImportRowException({

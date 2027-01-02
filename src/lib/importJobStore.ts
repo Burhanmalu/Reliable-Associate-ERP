@@ -25,7 +25,8 @@ export interface ImportJobState {
   finishedAt: string | null;
 }
 
-const STALE_RUNNING_MS = 30 * 60 * 1000; // 30 minutes
+const STALE_RUNNING_MS = 5 * 60 * 1000; // 5 minutes without progress heartbeat
+const FINALIZE_STALE_MS = 2 * 60 * 1000; // 2 minutes grace for already-processed jobs
 const FLUSH_INTERVAL_MS = 600; // Avoid hammering Postgres on every single row
 const FLUSH_ROW_BATCH = 10;
 
@@ -100,25 +101,71 @@ function dbRowToState(row: {
 
 /**
  * Checks PostgreSQL for an active running import job owned by this user.
- * Automatically marks stale (>30 min) running jobs as failed so crashed jobs don't lock forever.
+ * Safely recovers stuck jobs without deleting history:
+ * 1. If a running job already processed all rows (remaining === 0) and has been idle >2 min,
+ *    finalize it to completed/partial/failed based on its actual recorded counts.
+ * 2. If a running job has had no progress update for >5 min, mark it failed as stale/interrupted.
  */
 export async function findActiveImportJobForUser(
   ownerUserId: string
 ): Promise<ImportJobState | null> {
-  const staleCutoff = new Date(Date.now() - STALE_RUNNING_MS);
+  const now = Date.now();
+  const finalizeCutoff = new Date(now - FINALIZE_STALE_MS);
+  const staleCutoff = new Date(now - STALE_RUNNING_MS);
 
-  await prisma.importJob.updateMany({
+  const runningJobs = await prisma.importJob.findMany({
     where: {
       ownerUserId,
       status: "running",
-      updatedAt: { lt: staleCutoff },
     },
-    data: {
-      status: "failed",
-      errorMessage: "Import job timed out or was interrupted.",
-      finishedAt: new Date(),
-    },
+    orderBy: { startedAt: "desc" },
   });
+
+  for (const job of runningJobs) {
+    // Do not touch jobs that are actively being updated inside this process
+    const activeBuf = getBuffers().get(job.id);
+    if (activeBuf && activeBuf.state.status === "running") {
+      const memAge = now - activeBuf.lastFlushedAt;
+      if (memAge < STALE_RUNNING_MS) {
+        continue;
+      }
+    }
+
+    const finishedProcessing =
+      job.totalRecords > 0 && job.processed >= job.totalRecords;
+
+    if (finishedProcessing && job.updatedAt < finalizeCutoff) {
+      const resolvedStatus: ImportJobStatus =
+        job.failed > 0 ? (job.successful > 0 ? "partial" : "failed") : "completed";
+      await prisma.importJob.update({
+        where: { id: job.id },
+        data: {
+          status: resolvedStatus,
+          remaining: 0,
+          finishedAt: job.finishedAt ?? job.updatedAt,
+          errorMessage:
+            job.errorMessage ??
+            "Auto-finalized: all records were processed, but final status write did not complete.",
+        },
+      });
+      getBuffers().delete(job.id);
+      continue;
+    }
+
+    if (job.updatedAt < staleCutoff) {
+      await prisma.importJob.update({
+        where: { id: job.id },
+        data: {
+          status: "failed",
+          errorMessage:
+            job.errorMessage ??
+            "Import job timed out or was interrupted (no progress heartbeat for over 5 minutes).",
+          finishedAt: new Date(),
+        },
+      });
+      getBuffers().delete(job.id);
+    }
+  }
 
   const active = await prisma.importJob.findFirst({
     where: {

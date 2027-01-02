@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -23,6 +23,7 @@ import { formatCurrency, getInitials } from "@/lib/format";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { SmartImportModal } from "@/components/SmartImportModal";
 import { Toast, ToastMessage } from "@/components/Toast";
+import { MultiSelectDropdown } from "@/components/MultiSelectDropdown";
 
 interface BranchOption {
   id: string;
@@ -62,6 +63,8 @@ interface CustomerRow {
 
 interface CustomerListClientProps {
   branches: BranchOption[];
+  hubs: string[];
+  hubBranchMap: Record<string, string[]>;
   users: UserOption[];
   userRole: "ADMIN" | "STAFF";
   defaultDuplicatePolicy: "SKIP" | "UPDATE";
@@ -70,6 +73,8 @@ interface CustomerListClientProps {
 
 export function CustomerListClient({
   branches,
+  hubs,
+  hubBranchMap,
   users,
   userRole,
 }: CustomerListClientProps) {
@@ -78,9 +83,14 @@ export function CustomerListClient({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const allBranchIds = useMemo(() => branches.map((b) => b.id), [branches]);
+
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
-  const [branchId, setBranchId] = useState("");
+  const [selectedHubs, setSelectedHubs] = useState<string[]>(hubs);
+  const [selectedBranchIds, setSelectedBranchIds] = useState<string[]>(() =>
+    branches.map((b) => b.id)
+  );
   const [assignedToUserId, setAssignedToUserId] = useState("");
   const [colourStatusFilter, setColourStatusFilter] = useState("");
   const [ptpDateFilter, setPtpDateFilter] = useState("");
@@ -91,6 +101,97 @@ export function CustomerListClient({
   const [total, setTotal] = useState(0);
   const [totalAllCustomers, setTotalAllCustomers] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
+
+  // Available branches derived strictly from currently selected hubs
+  const availableBranchIdsSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const h of selectedHubs) {
+      const ids = hubBranchMap[h];
+      if (ids) {
+        for (const id of ids) set.add(id);
+      }
+    }
+    return set;
+  }, [selectedHubs, hubBranchMap]);
+
+  const availableBranches = useMemo(() => {
+    if (selectedHubs.length === 0) return [];
+    if (selectedHubs.length === hubs.length) return branches;
+    return branches.filter((b) => availableBranchIdsSet.has(b.id));
+  }, [selectedHubs, hubs.length, branches, availableBranchIdsSet]);
+
+  const hubOptions = useMemo(
+    () => hubs.map((h) => ({ value: h, label: h })),
+    [hubs]
+  );
+
+  const branchOptions = useMemo(
+    () => availableBranches.map((b) => ({ value: b.id, label: b.branchName })),
+    [availableBranches]
+  );
+
+  // Dependent Hub change handler:
+  // - Removes selected branches that no longer belong to any selected hub.
+  // - Automatically selects all branches belonging to newly added hubs.
+  // - Preserves manually deselected branches that remain valid under existing hubs.
+  const handleHubsChange = (nextHubs: string[]) => {
+    const prevHubSet = new Set(selectedHubs);
+    const addedHubs = nextHubs.filter((h) => !prevHubSet.has(h));
+
+    const validBranchIds = new Set<string>();
+    for (const h of nextHubs) {
+      const ids = hubBranchMap[h];
+      if (ids) {
+        for (const id of ids) validBranchIds.add(id);
+      }
+    }
+
+    const retainedBranchIds = selectedBranchIds.filter((id) =>
+      validBranchIds.has(id)
+    );
+    const nextBranchSet = new Set(retainedBranchIds);
+
+    for (const h of addedHubs) {
+      const ids = hubBranchMap[h];
+      if (ids) {
+        for (const id of ids) nextBranchSet.add(id);
+      }
+    }
+
+    setSelectedHubs(nextHubs);
+    setSelectedBranchIds(Array.from(nextBranchSet));
+    setPage(1);
+  };
+
+  const handleBranchesChange = (nextBranchIds: string[]) => {
+    setSelectedBranchIds(nextBranchIds);
+    setPage(1);
+  };
+
+  const handleResetFilters = () => {
+    setSearchInput("");
+    setSearch("");
+    setSelectedHubs(hubs);
+    setSelectedBranchIds(allBranchIds);
+    setAssignedToUserId("");
+    setColourStatusFilter("");
+    setPtpDateFilter("");
+    setSortBy("createdAt");
+    setSortOrder("desc");
+    setPage(1);
+  };
+
+  const isHubFiltered = hubs.length > 0 && selectedHubs.length !== hubs.length;
+  const isBranchFiltered =
+    allBranchIds.length > 0 && selectedBranchIds.length !== allBranchIds.length;
+  const hasActiveFilters = Boolean(
+    search ||
+      isHubFiltered ||
+      isBranchFiltered ||
+      assignedToUserId ||
+      colourStatusFilter ||
+      ptpDateFilter
+  );
 
   const [deleteTarget, setDeleteTarget] = useState<CustomerRow | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -253,7 +354,20 @@ export function CustomerListClient({
         sortOrder,
       });
       if (search) params.set("search", search);
-      if (branchId) params.set("branchId", branchId);
+      if (hubs.length > 0) {
+        if (selectedHubs.length === 0) {
+          params.append("hubs", "__NONE__");
+        } else if (selectedHubs.length < hubs.length) {
+          for (const h of selectedHubs) params.append("hubs", h);
+        }
+      }
+      if (allBranchIds.length > 0) {
+        if (selectedBranchIds.length === 0) {
+          params.append("branchIds", "__NONE__");
+        } else if (selectedBranchIds.length < allBranchIds.length) {
+          for (const id of selectedBranchIds) params.append("branchIds", id);
+        }
+      }
       if (assignedToUserId) params.set("assignedToUserId", assignedToUserId);
       if (colourStatusFilter) params.set("colourStatus", colourStatusFilter);
       if (ptpDateFilter) params.set("ptpDate", ptpDateFilter);
@@ -277,7 +391,10 @@ export function CustomerListClient({
     page,
     pageSize,
     search,
-    branchId,
+    hubs.length,
+    selectedHubs,
+    allBranchIds.length,
+    selectedBranchIds,
     assignedToUserId,
     colourStatusFilter,
     ptpDateFilter,
@@ -305,7 +422,20 @@ export function CustomerListClient({
   const handleExport = () => {
     const params = new URLSearchParams({ sortBy, sortOrder });
     if (search) params.set("search", search);
-    if (branchId) params.set("branchId", branchId);
+    if (hubs.length > 0) {
+      if (selectedHubs.length === 0) {
+        params.append("hubs", "__NONE__");
+      } else if (selectedHubs.length < hubs.length) {
+        for (const h of selectedHubs) params.append("hubs", h);
+      }
+    }
+    if (allBranchIds.length > 0) {
+      if (selectedBranchIds.length === 0) {
+        params.append("branchIds", "__NONE__");
+      } else if (selectedBranchIds.length < allBranchIds.length) {
+        for (const id of selectedBranchIds) params.append("branchIds", id);
+      }
+    }
     if (assignedToUserId) params.set("assignedToUserId", assignedToUserId);
     if (colourStatusFilter) params.set("colourStatus", colourStatusFilter);
     if (ptpDateFilter) params.set("ptpDate", ptpDateFilter);
@@ -394,11 +524,7 @@ export function CustomerListClient({
               <Users className="h-3.5 w-3.5" />
               {totalAllCustomers.toLocaleString("en-IN")} Total Customers
             </span>
-            {(search ||
-              branchId ||
-              assignedToUserId ||
-              colourStatusFilter ||
-              ptpDateFilter) && (
+            {hasActiveFilters && (
               <span className="text-xs">
                 Showing {total.toLocaleString("en-IN")} matching record(s)
               </span>
@@ -440,7 +566,7 @@ export function CustomerListClient({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12">
           <div
             className={`relative sm:col-span-2 ${
-              userRole === "ADMIN" ? "lg:col-span-4" : "lg:col-span-6"
+              userRole === "ADMIN" ? "lg:col-span-3" : "lg:col-span-5"
             }`}
           >
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-brown-muted" />
@@ -464,22 +590,40 @@ export function CustomerListClient({
           </div>
 
           <div className="lg:col-span-2">
-            <select
-              value={branchId}
-              onChange={(e) => {
-                setBranchId(e.target.value);
-                setPage(1);
-              }}
-              aria-label="Filter by branch"
-              className="h-10 w-full rounded-lg border border-border-warm bg-white px-3 text-sm text-brown focus:border-olive focus:outline-none focus:ring-2 focus:ring-olive/20"
-            >
-              <option value="">All Branches</option>
-              {branches.map((branch) => (
-                <option key={branch.id} value={branch.id}>
-                  {branch.branchName}
-                </option>
-              ))}
-            </select>
+            <MultiSelectDropdown
+              options={branchOptions}
+              selectedValues={selectedBranchIds}
+              onChange={handleBranchesChange}
+              allLabel="All Branches"
+              noneLabel={
+                selectedHubs.length === 0 ? "Select a Hub first" : "No Branches"
+              }
+              singularLabel="Branch"
+              pluralLabel="Branches"
+              searchPlaceholder="Search branches..."
+              emptyMessage={
+                selectedHubs.length === 0
+                  ? "Select at least one Hub"
+                  : "No matching branches"
+              }
+              ariaLabel="Filter by branch"
+              disabled={selectedHubs.length === 0 && hubs.length > 0}
+            />
+          </div>
+
+          <div className="lg:col-span-2">
+            <MultiSelectDropdown
+              options={hubOptions}
+              selectedValues={selectedHubs}
+              onChange={handleHubsChange}
+              allLabel="All Hubs"
+              noneLabel="No Hubs"
+              singularLabel="Hub"
+              pluralLabel="Hubs"
+              searchPlaceholder="Search hubs..."
+              emptyMessage="No matching hubs"
+              ariaLabel="Filter by hub"
+            />
           </div>
 
           {userRole === "ADMIN" && (
@@ -526,7 +670,7 @@ export function CustomerListClient({
             </select>
           </div>
 
-          <div className="lg:col-span-2">
+          <div className="lg:col-span-1">
             <select
               value={pageSize}
               onChange={(e) => {
@@ -534,12 +678,12 @@ export function CustomerListClient({
                 setPage(1);
               }}
               aria-label="Records per page"
-              className="h-10 w-full rounded-lg border border-border-warm bg-white px-3 text-sm text-brown focus:border-olive focus:outline-none focus:ring-2 focus:ring-olive/20"
+              className="h-10 w-full rounded-lg border border-border-warm bg-white px-2 text-sm text-brown focus:border-olive focus:outline-none focus:ring-2 focus:ring-olive/20"
             >
-              <option value={10}>10 per page</option>
-              <option value={25}>25 per page</option>
-              <option value={50}>50 per page</option>
-              <option value={100}>100 per page</option>
+              <option value={10}>10 / pg</option>
+              <option value={25}>25 / pg</option>
+              <option value={50}>50 / pg</option>
+              <option value={100}>100 / pg</option>
             </select>
           </div>
         </div>
@@ -590,6 +734,17 @@ export function CustomerListClient({
               </button>
             )}
           </div>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-lg border border-border-warm bg-white px-3 text-xs font-medium text-[#22354A] transition hover:bg-cream-soft"
+            >
+              <X className="h-3.5 w-3.5" />
+              Reset Filters
+            </button>
+          )}
         </div>
       </div>
 
@@ -722,16 +877,16 @@ export function CustomerListClient({
                         <Users className="h-5 w-5" />
                       </div>
                       <p className="text-sm font-semibold text-brown">
-                        {search || branchId || assignedToUserId
+                        {hasActiveFilters
                           ? "No matching customers found"
                           : "No customer records yet"}
                       </p>
                       <p className="mt-1 text-xs text-brown-muted">
-                        {search || branchId || assignedToUserId
+                        {hasActiveFilters
                           ? "Try adjusting your search query or filters."
                           : "Add your first customer or import records from an Excel sheet."}
                       </p>
-                      {!search && !branchId && !assignedToUserId && (
+                      {!hasActiveFilters && (
                         <Link
                           href="/customers/new"
                           className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-olive px-3.5 py-2 text-xs font-semibold text-white hover:bg-olive-hover"

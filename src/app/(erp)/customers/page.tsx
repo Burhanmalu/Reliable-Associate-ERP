@@ -10,8 +10,11 @@ export default async function CustomersPage() {
   if (!session) redirect("/login");
 
   const isStaff = session.role === "STAFF";
+  const staffCustomerWhere = isStaff
+    ? { assignments: { some: { userId: session.userId } } }
+    : {};
 
-  const [branches, users, setting] = await Promise.all([
+  const [branches, users, setting, distinctHubBranches] = await Promise.all([
     isStaff
       ? prisma.branch.findMany({
           where: {
@@ -39,11 +42,33 @@ export default async function CustomersPage() {
       where: { id: "default" },
       select: { excelDuplicatePolicy: true, excelDateFormat: true },
     }),
+    prisma.customer.findMany({
+      where: { ...staffCustomerWhere, hub: { not: null } },
+      distinct: ["hub", "branchId"],
+      select: { hub: true, branchId: true },
+      orderBy: { hub: "asc" },
+    }),
   ]);
+
+  const hubBranchMap: Record<string, string[]> = {};
+  for (const row of distinctHubBranches) {
+    const h = row.hub?.trim() || "";
+    if (!h) continue;
+    if (!hubBranchMap[h]) {
+      hubBranchMap[h] = [];
+    }
+    if (!hubBranchMap[h].includes(row.branchId)) {
+      hubBranchMap[h].push(row.branchId);
+    }
+  }
+
+  const hubs = Object.keys(hubBranchMap).sort((a, b) => a.localeCompare(b));
 
   return (
     <CustomerListClient
       branches={branches}
+      hubs={hubs}
+      hubBranchMap={hubBranchMap}
       users={users}
       userRole={session.role}
       defaultDuplicatePolicy={setting?.excelDuplicatePolicy || "SKIP"}
